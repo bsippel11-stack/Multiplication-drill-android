@@ -13,6 +13,7 @@ They talk over the internet, so the houses can be anywhere.
 | `firmware/walkie/` | Arduino sketch (Wi-Fi setup done, audio next) |
 | `housing/` | 3D-printable housing, `stl/` has ready-to-print files |
 | `tools/` | unit names and the QR code generator |
+| [PARTS.md](PARTS.md) | order list with links |
 | [WIRING.md](WIRING.md) | what connects where |
 | [PRINTING.md](PRINTING.md) | print settings, QR tile colour change, assembly |
 
