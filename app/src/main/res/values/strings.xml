@@ -6,5 +6,7 @@
     <string name="status_on">On</string>
     <string name="status_auto">Automatic</string>
     <string name="status_unknown">Tap to change</string>
+    <string name="short_auto">Auto</string>
+    <string name="short_unknown">DNS</string>
     <string name="toast_hint">Tap \"Private DNS\" to switch it</string>
 </resources>

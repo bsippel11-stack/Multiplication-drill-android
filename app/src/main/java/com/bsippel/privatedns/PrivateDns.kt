@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.service.quicksettings.TileService
@@ -48,13 +49,27 @@ object PrivateDns {
         else -> context.getString(R.string.status_auto)
     }
 
+    /** Short label that fits a 1x1 widget: "On", "Auto", "Off" or "DNS". */
+    fun shortLabel(context: Context): String = when (read(context, KEY_MODE)) {
+        null -> context.getString(R.string.short_unknown)
+        "off" -> context.getString(R.string.status_off)
+        "hostname" -> context.getString(R.string.status_on)
+        else -> context.getString(R.string.short_auto)
+    }
+
     /**
-     * Opens Network & internet (where Private DNS lives), asking Settings to
-     * scroll to and highlight the Private DNS row where supported.
+     * Opens the screen that holds the Private DNS row:
+     *  - Samsung: Connections > More connection settings
+     *    (Settings\$WirelessSettingsActivity in Samsung's Settings app)
+     *  - Others: Network & internet, asking Settings to highlight the row.
      */
     fun openSettings(context: Context) {
         val highlight = Bundle().apply { putString(":settings:fragment_args_key", PREF_KEY) }
-        val candidates = listOf(
+        val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        val samsungMoreConnections = Intent().setClassName(
+            "com.android.settings", "com.android.settings.Settings\$WirelessSettingsActivity")
+        val candidates = listOfNotNull(
+            samsungMoreConnections.takeIf { samsung },
             Intent(Settings.ACTION_WIRELESS_SETTINGS)
                 .putExtra(":settings:fragment_args_key", PREF_KEY)
                 .putExtra(":settings:show_fragment_args", highlight),

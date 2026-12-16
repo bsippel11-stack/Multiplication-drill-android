@@ -25,7 +25,7 @@ class DnsWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
             val views = RemoteViews(context.packageName, R.layout.widget_dns).apply {
-                setTextViewText(R.id.widget_status, PrivateDns.statusLabel(context))
+                setTextViewText(R.id.widget_status, PrivateDns.shortLabel(context))
                 setInt(R.id.widget_root, "setBackgroundResource",
                     if (state == PrivateDns.State.OFF) R.drawable.widget_bg_off else R.drawable.widget_bg_on)
                 setImageViewResource(R.id.widget_icon,

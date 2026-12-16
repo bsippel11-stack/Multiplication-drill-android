@@ -6,13 +6,12 @@ you straight to the Private DNS setting to switch it.
 
 **No special permissions, no computer, no debugging needed.**
 
-- Widget is green with a lock shield when Private DNS is on (showing your provider
-  hostname or *Automatic*), grey with a crossed-out shield when it's off.
+- 1×1 widget: green with a lock shield and *On*/*Auto* when Private DNS is on,
+  grey with a crossed-out shield and *Off* when it's off.
 - It updates by itself as soon as you change the setting.
-- Tapping the widget, the app icon or the optional Quick Settings tile opens
-  **Settings → Network & internet**, with the Private DNS row highlighted on phones
-  that support it (e.g. Pixel). On Samsung, Private DNS is under
-  *Connections → More connection settings*.
+- Tapping the widget, the app icon or the optional Quick Settings tile opens the
+  screen with the Private DNS row: **Connections → More connection settings** on
+  Samsung, **Network & internet** (with the row highlighted) on Pixel and others.
 
 Why not a one-tap switch? Android only lets apps change Private DNS with a
 permission (`WRITE_SECURE_SETTINGS`) that must be granted from a computer over adb,
