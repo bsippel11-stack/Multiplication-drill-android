@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Network Scanner</string>
+    <string name="intro">Finds the devices on your home Wi-Fi and writes a report you can share with Claude for ideas on apps, routines and tools. Nothing leaves your phone until you tap Share.</string>
+    <string name="scan">Scan my network</string>
+    <string name="scan_again">Scan again</string>
+    <string name="hide_names">Hide personal device names in the report</string>
+    <string name="share">Share with Claude</string>
+    <string name="copy">Copy report</string>
+    <string name="copied">Report copied</string>
+    <string name="no_wifi">Connect to your home Wi-Fi first, then scan.</string>
+    <string name="tap_to_label">Tap a device to name it if the guess is wrong.</string>
+    <string name="label_title">What is this device?</string>
+    <string name="label_hint">e.g. Ring doorbell, Kids\' Switch</string>
+    <string name="save">Save</string>
+    <string name="clear">Clear</string>
+    <string name="cancel">Cancel</string>
+</resources>
