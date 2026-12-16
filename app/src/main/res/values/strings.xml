@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">Private DNS Toggle</string>
+    <string name="widget_title">Private DNS</string>
+    <string name="widget_description">Tap to turn Private DNS on or off</string>
+    <string name="status_off">Off</string>
+    <string name="status_on">On</string>
+    <string name="status_auto">Automatic</string>
+    <string name="status_setup_needed">Tap to set up</string>
+    <string name="toast_need_permission">Private DNS Toggle needs a one-time permission. Open the app for instructions.</string>
+    <string name="current_status">Private DNS: %1$s</string>
+    <string name="permission_title">One-time setup</string>
+    <string name="permission_body">Android only lets apps change Private DNS with a special permission that must be granted from a computer. Enable USB debugging, connect your phone and run:</string>
+    <string name="copy">Copy command</string>
+    <string name="copied">Copied</string>
+    <string name="on_mode_title">When turned on, use</string>
+    <string name="mode_auto">Automatic</string>
+    <string name="mode_hostname">Provider hostname</string>
+    <string name="hostname_hint">e.g. dns.adguard-dns.com</string>
+    <string name="hostname_required">Enter a hostname</string>
+    <string name="save">Save</string>
+    <string name="saved">Saved</string>
+    <string name="turn_on">Turn on</string>
+    <string name="turn_off">Turn off</string>
+    <string name="widget_hint">Add the widget from your home screen\'s widget picker, or add the Quick Settings tile.</string>
+</resources>

@@ -1,0 +1,7 @@
+<resources>
+    <color name="on_bg">#FF1B6E4B</color>
+    <color name="off_bg">#FF3C3F44</color>
+    <color name="widget_text">#FFFFFFFF</color>
+    <color name="widget_subtext">#CCFFFFFF</color>
+    <color name="launcher_bg">#FF1B6E4B</color>
+</resources>
