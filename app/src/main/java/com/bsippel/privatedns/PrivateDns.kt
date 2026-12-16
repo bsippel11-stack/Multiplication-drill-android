@@ -1,95 +1,73 @@
 package com.bsippel.privatedns
 
-import android.Manifest
 import android.appwidget.AppWidgetManager
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
+import android.content.Intent
+import android.os.Bundle
 import android.provider.Settings
 import android.service.quicksettings.TileService
+import android.widget.Toast
 
 /**
- * Reads and writes the system Private DNS setting.
- *
- * Android stores it in two Settings.Global keys:
- *  - private_dns_mode:      "off" | "opportunistic" (Automatic) | "hostname"
- *  - private_dns_specifier: the provider hostname, used when mode is "hostname"
- *
- * Writing them needs WRITE_SECURE_SETTINGS, which can only be granted over adb.
+ * Shows the Private DNS state and opens the system screen where it is changed.
+ * Needs no special permission: Android doesn't let ordinary apps change the
+ * setting itself, so the widget takes you straight to it instead.
  */
 object PrivateDns {
-    const val MODE_OFF = "off"
-    const val MODE_AUTO = "opportunistic"
-    const val MODE_HOSTNAME = "hostname"
+    enum class State { ON, OFF, UNKNOWN }
 
     private const val KEY_MODE = "private_dns_mode"
-    private const val KEY_DEFAULT_MODE = "private_dns_default_mode"
     private const val KEY_SPECIFIER = "private_dns_specifier"
+    /** Preference key of the Private DNS row in AOSP's Network & internet screen. */
+    private const val PREF_KEY = "private_dns_settings"
 
-    private const val PREFS = "private_dns_prefs"
-    private const val PREF_ON_MODE = "on_mode"
+    val modeUri get() = Settings.Global.getUriFor(KEY_MODE)!!
+    val specifierUri get() = Settings.Global.getUriFor(KEY_SPECIFIER)!!
 
-    fun grantCommand(context: Context) =
-        "adb shell pm grant ${context.packageName} ${Manifest.permission.WRITE_SECURE_SETTINGS}"
-
-    fun hasPermission(context: Context): Boolean =
-        context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
-            PackageManager.PERMISSION_GRANTED
-
-    fun mode(context: Context): String {
-        val cr = context.contentResolver
-        return Settings.Global.getString(cr, KEY_MODE)
-            ?: Settings.Global.getString(cr, KEY_DEFAULT_MODE)
-            ?: MODE_AUTO
+    // Some devices block reading these keys; then we just show no state.
+    private fun read(context: Context, key: String): String? = try {
+        Settings.Global.getString(context.contentResolver, key)
+    } catch (e: SecurityException) {
+        null
     }
 
-    fun hostname(context: Context): String =
-        Settings.Global.getString(context.contentResolver, KEY_SPECIFIER).orEmpty()
-
-    fun isOn(context: Context) = mode(context) != MODE_OFF
-
-    /** The mode to use when switching back on: the last "on" mode the user had. */
-    fun preferredOnMode(context: Context): String {
-        val saved = prefs(context).getString(PREF_ON_MODE, null)
-        val wanted = saved ?: if (hostname(context).isNotBlank()) MODE_HOSTNAME else MODE_AUTO
-        return if (wanted == MODE_HOSTNAME && hostname(context).isBlank()) MODE_AUTO else wanted
+    fun state(context: Context): State = when (read(context, KEY_MODE)) {
+        null -> State.UNKNOWN
+        "off" -> State.OFF
+        else -> State.ON
     }
 
-    fun setPreferredOnMode(context: Context, mode: String) {
-        prefs(context).edit().putString(PREF_ON_MODE, mode).apply()
-    }
-
-    /** Human-readable status, e.g. "dns.adguard.com", "Automatic" or "Off". */
-    fun statusLabel(context: Context): String = when (mode(context)) {
-        MODE_OFF -> context.getString(R.string.status_off)
-        MODE_HOSTNAME -> hostname(context).ifBlank { context.getString(R.string.status_on) }
+    /** e.g. "dns.adguard-dns.com", "Automatic", "Off", or "Tap to change". */
+    fun statusLabel(context: Context): String = when (read(context, KEY_MODE)) {
+        null -> context.getString(R.string.status_unknown)
+        "off" -> context.getString(R.string.status_off)
+        "hostname" -> read(context, KEY_SPECIFIER).orEmpty()
+            .ifBlank { context.getString(R.string.status_on) }
         else -> context.getString(R.string.status_auto)
     }
 
-    /** Applies [mode] (and optionally a new hostname). Returns false without permission. */
-    fun apply(context: Context, mode: String, newHostname: String? = null): Boolean {
-        if (!hasPermission(context)) return false
-        val cr = context.contentResolver
-        return try {
-            if (newHostname != null) Settings.Global.putString(cr, KEY_SPECIFIER, newHostname)
-            Settings.Global.putString(cr, KEY_MODE, mode)
-            if (mode != MODE_OFF) setPreferredOnMode(context, mode)
-            true
-        } catch (e: SecurityException) {
-            false
-        } finally {
-            refreshUi(context)
-        }
-    }
-
-    /** Flips Private DNS off, or back on to the last-used mode. */
-    fun toggle(context: Context): Boolean {
-        val current = mode(context)
-        return if (current == MODE_OFF) {
-            apply(context, preferredOnMode(context))
-        } else {
-            setPreferredOnMode(context, current)
-            apply(context, MODE_OFF)
+    /**
+     * Opens Network & internet (where Private DNS lives), asking Settings to
+     * scroll to and highlight the Private DNS row where supported.
+     */
+    fun openSettings(context: Context) {
+        val highlight = Bundle().apply { putString(":settings:fragment_args_key", PREF_KEY) }
+        val candidates = listOf(
+            Intent(Settings.ACTION_WIRELESS_SETTINGS)
+                .putExtra(":settings:fragment_args_key", PREF_KEY)
+                .putExtra(":settings:show_fragment_args", highlight),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (intent in candidates) {
+            try {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                Toast.makeText(context, R.string.toast_hint, Toast.LENGTH_LONG).show()
+                return
+            } catch (e: ActivityNotFoundException) {
+            } catch (e: SecurityException) {
+            }
         }
     }
 
@@ -100,7 +78,4 @@ object PrivateDns {
         DnsWidgetProvider.render(context, manager, ids)
         TileService.requestListeningState(context, ComponentName(context, DnsTileService::class.java))
     }
-
-    private fun prefs(context: Context) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

@@ -1,47 +1,32 @@
-# Private DNS Toggle
+# Private DNS widget
 
-A tiny Android app (Android 9+) that adds a **home-screen widget** to turn
-Private DNS on and off with one tap. It also adds an optional **Quick Settings tile**
-that does the same.
+A tiny Android app (Android 9+) that puts a **Private DNS widget** on your home
+screen. It shows whether Private DNS is on (and which provider), and one tap takes
+you straight to the Private DNS setting to switch it.
 
-- Widget shows the current state: your provider hostname, *Automatic*, or *Off*
-  (green when on, grey when off).
-- Tapping it while on switches Private DNS **off**; tapping again restores whatever
-  mode you had before (Automatic or your provider hostname).
-- The app screen lets you choose what "on" means and set the provider hostname
-  (e.g. `dns.adguard-dns.com`, `one.one.one.one`, `dns.google`).
+**No special permissions, no computer, no debugging needed.**
 
-## One-time setup (required)
+- Widget is green with a lock shield when Private DNS is on (showing your provider
+  hostname or *Automatic*), grey with a crossed-out shield when it's off.
+- It updates by itself as soon as you change the setting.
+- Tapping the widget, the app icon or the optional Quick Settings tile opens
+  **Settings → Network & internet**, with the Private DNS row highlighted on phones
+  that support it (e.g. Pixel). On Samsung, Private DNS is under
+  *Connections → More connection settings*.
 
-Android only lets apps change Private DNS with the `WRITE_SECURE_SETTINGS`
-permission, which can't be granted from the phone itself. Grant it once from a
-computer:
-
-1. On the phone: Settings → About phone → tap *Build number* 7 times, then enable
-   **Developer options → USB debugging**.
-2. Install the app, connect the phone over USB and run:
-
-   ```sh
-   adb shell pm grant com.bsippel.privatedns android.permission.WRITE_SECURE_SETTINGS
-   ```
-
-The grant survives reboots and app updates; it's lost only if you uninstall the
-app. Until it's granted, tapping the widget opens the setup screen (which shows
-the command with a copy button).
+Why not a one-tap switch? Android only lets apps change Private DNS with a
+permission (`WRITE_SECURE_SETTINGS`) that must be granted from a computer over adb,
+so this version opens the setting for you instead.
 
 ## Build & install
 
 ```sh
 ./gradlew assembleDebug
-adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Then long-press your home screen → Widgets → **Private DNS Toggle**.
+Copy `app/build/outputs/apk/debug/app-debug.apk` to the phone and open it
+(allow "install unknown apps"). Then long-press the home screen → Widgets →
+**Private DNS**.
 
-## Notes
-
-- If you change Private DNS from system Settings, the widget catches up the next
-  time you open the app, tap the widget, or on its periodic refresh (~30 min).
-  The Quick Settings tile always shows the live state.
-- No network access, no analytics; the app only reads and writes the two system
-  settings `private_dns_mode` and `private_dns_specifier`.
+Icons: [Material Symbols](https://github.com/google/material-design-icons)
+(`vpn_lock`, `shield_lock`, `remove_moderator`), Apache License 2.0.
