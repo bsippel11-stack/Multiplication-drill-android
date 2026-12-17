@@ -1,0 +1,10 @@
+#!/bin/sh
+. "$(dirname "$0")/common.sh"
+mkdir -p "$DATA_DIR"
+chmod 755 "$SYNOPKG_PKGDEST"/bin/rdpanel-* "$SYNOPKG_PKGDEST"/bin/*/hbbs "$SYNOPKG_PKGDEST"/bin/*/hbbr 2>/dev/null
+
+# The address typed in the install wizard (blank is fine: it can be set on the page).
+if [ -n "$wizard_hostname" ] && [ ! -s "$DATA_DIR/hostname" ]; then
+    echo "$wizard_hostname" | sed -e 's#^[a-zA-Z]*://##' -e 's#/*$##' | tr 'A-Z' 'a-z' > "$DATA_DIR/hostname"
+fi
+exit 0

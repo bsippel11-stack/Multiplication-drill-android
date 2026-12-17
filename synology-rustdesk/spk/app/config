@@ -1,0 +1,16 @@
+{
+    ".url": {
+        "SYNO.SDS._ThirdParty.App.rustdeskserver": {
+            "title": "RustDesk Server",
+            "desc": "Your own remote-help server",
+            "icon": "images/rustdesk-{0}.png",
+            "type": "url",
+            "protocol": "http",
+            "port": "21120",
+            "url": "/",
+            "allUsers": true,
+            "grantPrivilege": "all",
+            "advanceGrantPrivilege": true
+        }
+    }
+}

@@ -1,0 +1,34 @@
+[
+    {
+        "step_title": "Your Synology address",
+        "items": [
+            {
+                "type": "textfield",
+                "desc": "Type the address your family's devices will use to reach this NAS, for example <b>smithfamily.synology.me</b>. You set it up in Control Panel → External Access → DDNS. Not sure yet? Leave it empty: you can fill it in later on the RustDesk Server page.",
+                "subitems": [
+                    {
+                        "key": "wizard_hostname",
+                        "desc": "Address",
+                        "emptyText": "yourname.synology.me",
+                        "defaultValue": "",
+                        "validator": {
+                            "allowBlank": true,
+                            "regex": {
+                                "expr": "/^(https?:\\/\\/)?[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+\\/?$/",
+                                "errorText": "That doesn't look like an address. It should look like yourname.synology.me"
+                            }
+                        }
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "step_title": "What happens next",
+        "items": [
+            {
+                "desc": "When the install finishes, open <b>RustDesk Server</b> from the DSM main menu (the grid icon at the top left). That page walks you through the rest, step by step: opening the ports on your router, setting up your phone, and setting up your family's PCs and phones."
+            }
+        ]
+    }
+]

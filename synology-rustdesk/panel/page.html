@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RustDesk Server</title>
+<style>
+ :root{--ok:#1f8a4c;--bad:#c0392b;--warn:#b7791f;--card:#fff;--bg:#f3f4f6;--text:#1f2328;--muted:#5f6670}
+ @media (prefers-color-scheme:dark){:root{--card:#1e2227;--bg:#121417;--text:#e6e6e6;--muted:#9aa3ad}}
+ body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:24px;line-height:1.5}
+ main{max-width:860px;margin:0 auto}
+ h1{margin:0 0 4px;font-size:28px}
+ .sub{color:var(--muted);margin:0 0 20px}
+ .card{background:var(--card);border-radius:14px;padding:20px 22px;margin:0 0 16px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+ .card h2{margin:0 0 10px;font-size:19px;display:flex;gap:10px;align-items:center}
+ .num{display:inline-flex;width:28px;height:28px;border-radius:50%;background:#2b5fa8;color:#fff;font-size:15px;align-items:center;justify-content:center;flex:none}
+ .ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}.warn{color:var(--warn);font-weight:600}
+ .banner{padding:14px 18px;border-radius:12px;margin:0 0 16px;font-weight:600;font-size:17px}
+ .banner.ok{background:rgba(31,138,76,.12)}.banner.bad{background:rgba(192,57,43,.12)}
+ table{border-collapse:collapse;margin:8px 0}td,th{padding:6px 12px;border:1px solid rgba(127,127,127,.3);text-align:left}
+ code,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;background:rgba(127,127,127,.15);padding:2px 6px;border-radius:6px;word-break:break-all}
+ input[type=text]{font-size:17px;padding:10px 12px;border-radius:8px;border:1px solid #999;width:min(420px,100%);box-sizing:border-box}
+ button,.btn{font-size:16px;padding:10px 18px;border-radius:8px;border:0;background:#2b5fa8;color:#fff;cursor:pointer;text-decoration:none;display:inline-block}
+ .btn.secondary{background:rgba(127,127,127,.25);color:var(--text)}
+ .row{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start}
+ .qr{text-align:center}.qr img{width:200px;height:200px;background:#fff;padding:8px;border-radius:10px}
+ ol{padding-left:22px}li{margin:4px 0}
+ .muted{color:var(--muted)}
+ details summary{cursor:pointer;color:var(--muted)}
+</style></head><body><main>
+
+<h1>RustDesk Server</h1>
+<p class="sub">Your own remote-help server, running on this Synology.</p>
+
+{{if .Error}}<div class="banner bad">⚠️ {{.Error}}</div>{{end}}
+{{if .Saved}}<div class="banner ok">✅ Saved. The server restarted with the new address.</div>{{end}}
+<div id="overall" class="banner {{if .AllGood}}ok{{else}}bad{{end}}">
+ {{if .AllGood}}✅ Everything on the NAS side looks good. If you haven't yet, set up the router (step 2) and test from outside (step 3).
+ {{else}}Follow the steps below. Items marked ❌ still need attention.{{end}}
+</div>
+
+<!-- ------------------------------------------------------------ 1 -->
+<div class="card">
+ <h2><span class="num">1</span> Your Synology address</h2>
+ <p>This is the free <b>synology.me</b> address from <b>Control Panel → External Access → DDNS</b>.
+ If you don't have one yet: open that page, click <b>Add</b>, pick <b>Synology</b> as the provider,
+ choose a name, tick <b>Get a certificate from Let's Encrypt</b>, and click <b>OK</b>.</p>
+ <form method="post" action="/hostname">
+  <input type="text" name="hostname" value="{{.Hostname}}" placeholder="myfamily.synology.me" autocapitalize="none" spellcheck="false">
+  <button type="submit">Save</button>
+ </form>
+ <p id="dns">
+ {{if not .Hostname}}<span class="bad">❌ Not set yet.</span>
+ {{else if .ResolveError}}<span class="bad">❌ {{.ResolveError}}</span>
+ {{else}}<span class="ok">✅ {{.Hostname}}</span> points to <code>{{range $i, $a := .ResolvesTo}}{{if $i}}, {{end}}{{$a}}{{end}}</code>
+ <span class="muted">(that should be your home's internet address)</span>{{end}}
+ </p>
+ <p id="servers">
+  {{if and .HbbsRunning .IDPortOpen}}<span class="ok">✅ ID server running</span>{{else}}<span class="bad">❌ ID server not running</span>{{end}}
+  &nbsp;·&nbsp;
+  {{if and .HbbrRunning .RelayPortOK}}<span class="ok">✅ Relay server running</span>{{else}}<span class="bad">❌ Relay server not running</span>{{end}}
+  {{if .Restarts}}<span class="warn">&nbsp;·&nbsp;restarted {{.Restarts}} time(s), see <a href="/logs">logs</a></span>{{end}}
+ </p>
+</div>
+
+<!-- ------------------------------------------------------------ 2 -->
+<div class="card">
+ <h2><span class="num">2</span> Open the ports on your router</h2>
+ <p>In your router's settings, find <b>Port forwarding</b> (sometimes called <i>Virtual server</i> or <i>NAT</i>)
+ and add these rules, all pointing to this NAS
+ {{if .LanIPs}}at <code>{{index .LanIPs 0}}</code>{{end}}:</p>
+ <table>
+  <tr><th>Name</th><th>Ports</th><th>Protocol</th></tr>
+  <tr><td>RustDesk</td><td>21115 – 21117</td><td>TCP</td></tr>
+  <tr><td>RustDesk UDP</td><td>21116</td><td>UDP</td></tr>
+ </table>
+ <p class="muted">Don't forward port 21120 (this page): it's only meant for your home network.
+ If the Synology firewall is turned on (Control Panel → Security → Firewall), allow the same ports there.</p>
+</div>
+
+<!-- ------------------------------------------------------------ 3 -->
+<div class="card">
+ <h2><span class="num">3</span> Set up your phone (the helper)</h2>
+ <div class="row">
+  <div class="qr"><img src="/qr/android.png" alt="QR code to download RustDesk for Android"><br>① Scan to download RustDesk</div>
+  <div class="qr">{{if .Key}}{{if .Hostname}}<img src="/qr/config.png" alt="QR code with this server's settings">{{else}}<p class="bad">Save your address in step 1 first</p>{{end}}{{end}}<br>② Server settings</div>
+ </div>
+ <ol>
+  <li>On your phone, scan code ① with the camera and install the app (allow "install unknown apps" if asked).</li>
+  <li>Open RustDesk, go to the <b>Settings</b> tab, tap the <b>QR scanner icon</b> at the top right and scan code ②. Check the settings it shows and tap <b>OK</b>.</li>
+  <li><b>Test it away from home:</b> turn Wi-Fi off so the phone uses mobile data. At the bottom of RustDesk's
+   home screen it should say <b>Ready</b>. If it says it can't connect, recheck step 2.</li>
+ </ol>
+ <details><summary>Type the settings instead</summary>
+  <p>ID server: <span class="mono">{{.Hostname}}</span><br>Relay server: <span class="mono">{{.Hostname}}</span><br>
+  Key: <span class="mono">{{.Key}}</span></p>
+ </details>
+</div>
+
+<!-- ------------------------------------------------------------ 4 -->
+<div class="card">
+ <h2><span class="num">4</span> Set up a family member's Windows PC</h2>
+ {{if .WindowsName}}
+ <p><a class="btn" href="/download/windows">⬇ Download RustDesk for Windows</a>
+  <span class="muted">(already set to your server; the first download takes a minute while the NAS fetches it)</span></p>
+ <p class="muted">File name: <span class="mono">{{.WindowsName}}</span>. Keep this exact name: it's how the app knows your server.
+  Copy it to their PC with a USB stick, email or a shared folder.</p>
+ {{else}}<p class="bad">Save your address in step 1 first.</p>{{end}}
+ <ol>
+  <li>On their PC, double-click the file. Choose <b>Install</b> so it's always there (or just run it).</li>
+  <li>Their RustDesk window shows an <b>ID</b> number. Add it to <b>Favorites</b> on your phone: you'll see a green dot when they have RustDesk open.</li>
+  <li>Optional: on their PC, in RustDesk <b>Settings → Security</b>, set a <b>permanent password</b> so you don't need them to read out a new code each time.</li>
+ </ol>
+</div>
+
+<!-- ------------------------------------------------------------ 5 -->
+<div class="card">
+ <h2><span class="num">5</span> Set up a family member's Android phone or tablet</h2>
+ <ol>
+  <li>Install RustDesk with code ① in step 3, and load the server settings with code ②, exactly like your phone.</li>
+  <li>On the <b>Share screen</b> tab, tap <b>Start service</b> and allow screen recording.</li>
+  <li>To let you tap and type for them, turn on <b>Input Control</b> there and allow RustDesk under
+   <b>Accessibility</b>. On Android 13 and newer, if it's greyed out: <b>Settings → Apps → RustDesk → ⋮ → Allow restricted settings</b>, then try again.</li>
+  <li>Give you their <b>ID</b> and add it to your Favorites.</li>
+ </ol>
+</div>
+
+<p class="muted">RustDesk server 1.1.16 · apps {{.ClientVersion}} · <a href="/logs">logs</a> · <a href="/status.json">status</a></p>
+</main>
+<script>
+ // Refresh the checks every 10 s while the page is open.
+ setInterval(function(){ fetch('/status.json').then(r=>r.json()).then(s=>{
+   document.getElementById('overall').className='banner '+(s.all_good?'ok':'bad');
+ }).catch(()=>{}) }, 10000);
+</script>
+</body></html>
