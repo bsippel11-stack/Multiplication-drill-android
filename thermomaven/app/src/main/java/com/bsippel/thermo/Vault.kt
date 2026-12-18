@@ -64,6 +64,10 @@ class Vault(context: Context) {
     var gePassword by secretField("ge.pw")
     var geRefreshToken by secretField("ge.refresh")
 
+    /** Whether a sign-in is saved, without decrypting it. */
+    val hasTmSignIn: Boolean get() = tmEmail != null && prefs.contains("s.tm.pw")
+    val hasGeSignIn: Boolean get() = prefs.contains("s.ge.refresh")
+
     var celsius: Boolean
         get() = prefs.getBoolean("celsius", false)
         set(v) = prefs.edit().putBoolean("celsius", v).apply()

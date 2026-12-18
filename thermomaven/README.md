@@ -1,15 +1,18 @@
 # Grill Temps
 
-A simple Android app (Android 10+) for setting cook temperatures without the vendor apps:
+A simple Android app (Android 10+) that runs a cook from one screen, no scrolling:
 
-- **ThermoMaven G2** (WT07, two probes): one card per probe with the live temperature, a big
-  − / + target, and **Start cook** / **Change target** / **Finish cook**.
-- **GE oven** (SmartHQ Wi-Fi, e.g. GGF600AVSS): Bake, Convection bake, Air fry or Warm at a
-  temperature, change it, or turn the oven off.
+- **Top:** ThermoMaven G2 probes 1 and 2 side by side: live temperature, state, and each one's
+  target with − / + (tap the number to type one).
+- **Middle:** the GE oven (SmartHQ Wi-Fi, e.g. GGF600AVSS): its temperature, Bake / Convection /
+  Air fry / Warm, and the target.
+- **Bottom:** **pick a food** (chicken thighs, salmon, brisket…). Each food shows its
+  **recommended** setup and the **last** one you started; picking one sets both probes and the
+  oven. Then one button, **Start cooking** (or **Update cook**), starts the oven and sets up both
+  probes. **Stop everything** turns the oven off and finishes the probe cooks.
 
-Every card has **Quick picks** (chicken thighs, salmon, brisket… / cookies, roast veg, pizza…).
-Each pick shows its **recommended** temperature and the **last** one you used for it; tap
-either to load it, then tap the big button to send it.
+Probes in the dock are skipped, and the oven is only started when Remote Enable is on; the app
+says what it skipped.
 
 ## Setup
 
@@ -63,5 +66,8 @@ and app backups are off.
 ```sh
 ./gradlew assembleDebug testDebugUnitTest
 ```
+
+`ScreenshotTest` draws the main screen at two phone sizes into `app/build/screenshots/` and
+fails if it would need scrolling.
 
 Signed with the repo's shared key in `../signing`, so new builds install over old ones.
