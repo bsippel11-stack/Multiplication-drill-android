@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "PrivateDnsToggle"
-include(":app")
+include(":app", ":adb")

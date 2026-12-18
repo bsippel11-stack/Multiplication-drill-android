@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Private DNS</string>
     <string name="widget_title">Private DNS</string>
-    <string name="widget_description">Shows Private DNS status. Tap to open the setting.</string>
+    <string name="widget_description">Tap to switch Private DNS on and off.</string>
     <string name="status_off">Off</string>
     <string name="status_on">On</string>
     <string name="status_auto">Automatic</string>
@@ -9,4 +9,63 @@
     <string name="short_auto">Auto</string>
     <string name="short_unknown">DNS</string>
     <string name="toast_hint">Tap \"Private DNS\" to switch it</string>
+
+    <!-- Main screen, after setup -->
+    <string name="main_ready">Ready. The widget and Quick Settings tile now switch Private DNS with one tap.</string>
+    <string name="main_status">Private DNS is %1$s</string>
+    <string name="main_turn_on">Turn on</string>
+    <string name="main_turn_off">Turn off</string>
+    <string name="main_server_label">Your DNS server</string>
+    <string name="main_server_hint">e.g. dns.adguard-dns.com</string>
+    <string name="main_server_save">Save and turn on</string>
+    <string name="main_server_needed">Type the DNS server you use first (Turn on needs it).</string>
+    <string name="main_saved">Saved. Private DNS is on.</string>
+    <string name="main_failed">Couldn\'t change it. Run the setup again.</string>
+    <string name="main_tip">Tip: long-press your home screen → Widgets → Private DNS, or add the tile from the Quick Settings edit (pencil) button.</string>
+
+    <!-- One-time setup -->
+    <string name="setup_title">One-time setup</string>
+    <string name="setup_intro">So the widget can switch Private DNS by itself, Android needs to give this app permission once. This app does that itself through Wireless debugging: no computer needed. Takes about 2 minutes.</string>
+    <string name="setup_too_old">Setup without a computer needs Android 11 or newer. Until then the widget opens the Private DNS setting for you.</string>
+    <string name="step_dev_title">Turn on Developer options</string>
+    <string name="step_dev_text_samsung">Tap the button, then Software information, then tap Build number 7 times (enter your PIN if asked). Come back here.</string>
+    <string name="step_dev_text">Tap the button, then tap Build number 7 times (enter your PIN if asked). Come back here.</string>
+    <string name="step_dev_button">Open About phone</string>
+    <string name="step_notif_title">Allow notifications</string>
+    <string name="step_notif_text">You\'ll type a 6-digit code into a notification from this app.</string>
+    <string name="step_notif_button">Allow</string>
+    <string name="step_wifi_title">Be on Wi-Fi</string>
+    <string name="step_wifi_text">Wireless debugging only works on Wi-Fi (any network, nothing gets sent anywhere).</string>
+    <string name="step_go_title">Pair</string>
+    <string name="step_go_text">Tap Start. In Developer options:\n• Scroll down to Wireless debugging and switch it on (tap Allow).\n• Tap the words \"Wireless debugging\" to open it.\n• Tap \"Pair device with pairing code\".\n• A notification pops up: tap \"Enter code\" and type the 6-digit code.\n\nThe app finishes by itself and switches Wireless debugging off again.</string>
+    <string name="step_go_button">Start</string>
+    <string name="step_done">✓ Done</string>
+    <string name="step_todo">Not yet</string>
+    <string name="manual_title">Notification didn\'t show up?</string>
+    <string name="manual_text">Open Settings and this app side by side (split screen). On the pairing screen, type the 6-digit code and the port: the number after the colon in \"IP address &amp; Port\".</string>
+    <string name="manual_code">6-digit code</string>
+    <string name="manual_port">Port</string>
+    <string name="manual_button">Pair</string>
+
+    <!-- Pairing notifications -->
+    <string name="channel_code">Pairing code</string>
+    <string name="channel_status">Setup progress</string>
+    <string name="pair_waiting_title">Waiting for the pairing code</string>
+    <string name="pair_waiting_text">Turn on Wireless debugging, open it and tap \"Pair device with pairing code\".</string>
+    <string name="pair_found_title">Type the pairing code</string>
+    <string name="pair_found_text">Tap \"Enter code\" and type the 6-digit code shown on the screen.</string>
+    <string name="pair_code_hint">6-digit code</string>
+    <string name="pair_enter_code">Enter code</string>
+    <string name="pair_cancel">Cancel</string>
+    <string name="pair_working_title">Setting up…</string>
+    <string name="pair_working_text">Pairing and giving the widget its permission.</string>
+    <string name="pair_failed_title">That didn\'t work</string>
+    <string name="pair_failed_text">%1$s\n\nOn the pairing screen, tap Cancel and \"Pair device with pairing code\" again for a fresh code, then type it here.</string>
+    <string name="pair_bad_code">The code has 6 digits. Try again.</string>
+    <string name="pair_done_title">Private DNS widget is ready</string>
+    <string name="pair_done_text">The widget and tile now switch Private DNS with one tap. Wireless debugging has been switched off again.</string>
+    <string name="err_pair">Pairing was refused. Was the code typed right?</string>
+    <string name="err_connect_port">Paired, but Wireless debugging didn\'t answer. Make sure it\'s still switched on.</string>
+    <string name="err_connect">Paired, but couldn\'t connect to Wireless debugging.</string>
+    <string name="err_grant">Android didn\'t give the permission.</string>
 </resources>

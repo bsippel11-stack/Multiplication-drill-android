@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -12,12 +13,16 @@ import android.service.quicksettings.TileService
 import android.widget.Toast
 
 /**
- * Shows the Private DNS state and opens the system screen where it is changed.
- * Needs no special permission: Android doesn't let ordinary apps change the
- * setting itself, so the widget takes you straight to it instead.
+ * Reads and switches Private DNS.
+ *
+ * Switching needs WRITE_SECURE_SETTINGS, which only a computer (adb) or this app's
+ * one-time setup (Wireless debugging) can grant. Without it, the widget opens the
+ * system screen where it is changed instead.
  */
 object PrivateDns {
     enum class State { ON, OFF, UNKNOWN }
+
+    const val PERMISSION = "android.permission.WRITE_SECURE_SETTINGS"
 
     private const val KEY_MODE = "private_dns_mode"
     private const val KEY_SPECIFIER = "private_dns_specifier"
@@ -55,6 +60,39 @@ object PrivateDns {
         "off" -> context.getString(R.string.status_off)
         "hostname" -> context.getString(R.string.status_on)
         else -> context.getString(R.string.short_auto)
+    }
+
+    fun canWrite(context: Context) =
+        context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+    /** The DNS server name saved in Settings (kept there even while Private DNS is off). */
+    fun hostname(context: Context): String = read(context, KEY_SPECIFIER).orEmpty().trim()
+
+    /**
+     * On (your DNS server) <-> Off. Returns false when it can't: no permission yet, or
+     * no server name saved (then the caller opens Settings / the app instead).
+     */
+    fun toggle(context: Context): Boolean {
+        if (!canWrite(context)) return false
+        val turnOn = read(context, KEY_MODE) != "hostname"
+        if (turnOn && hostname(context).isEmpty()) return false
+        return try {
+            Settings.Global.putString(context.contentResolver, KEY_MODE, if (turnOn) "hostname" else "off")
+            refreshUi(context)
+            true
+        } catch (e: SecurityException) {
+            false
+        }
+    }
+
+    /** Saves a DNS server name and switches Private DNS on with it. */
+    fun setHostname(context: Context, host: String): Boolean = try {
+        Settings.Global.putString(context.contentResolver, KEY_SPECIFIER, host.trim())
+        Settings.Global.putString(context.contentResolver, KEY_MODE, "hostname")
+        refreshUi(context)
+        true
+    } catch (e: SecurityException) {
+        false
     }
 
     /**

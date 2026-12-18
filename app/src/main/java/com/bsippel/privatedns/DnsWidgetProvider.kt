@@ -16,13 +16,29 @@ class DnsWidgetProvider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) = DnsWatchJob.cancel(context)
 
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ACTION_TOGGLE) {
+            if (!PrivateDns.toggle(context)) PrivateDns.refreshUi(context) // e.g. permission was removed
+            return
+        }
+        super.onReceive(context, intent)
+    }
+
     companion object {
+        private const val ACTION_TOGGLE = "com.bsippel.privatedns.TOGGLE"
+
         fun render(context: Context, manager: AppWidgetManager, ids: IntArray) {
             if (ids.isEmpty()) return
             val state = PrivateDns.state(context)
-            val tap = PendingIntent.getActivity(
-                context, 0, Intent(context, OpenSettingsActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            // Set up: tap switches it right here. Otherwise: tap opens the setting.
+            val tap = if (PrivateDns.canWrite(context) && PrivateDns.hostname(context).isNotEmpty()) {
+                PendingIntent.getBroadcast(context, 0,
+                    Intent(context, DnsWidgetProvider::class.java).setAction(ACTION_TOGGLE),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            } else {
+                PendingIntent.getActivity(context, 0, Intent(context, OpenSettingsActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            }
 
             val views = RemoteViews(context.packageName, R.layout.widget_dns).apply {
                 setTextViewText(R.id.widget_status, PrivateDns.shortLabel(context))

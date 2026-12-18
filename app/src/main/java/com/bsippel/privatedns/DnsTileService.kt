@@ -8,7 +8,7 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
-/** Optional Quick Settings tile: shows the state, tap opens Private DNS settings. */
+/** Optional Quick Settings tile: tap switches Private DNS (after setup) or opens its settings. */
 class DnsTileService : TileService() {
 
     override fun onStartListening() {
@@ -27,6 +27,10 @@ class DnsTileService : TileService() {
 
     @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
+        if (PrivateDns.toggle(this)) {
+            onStartListening()
+            return
+        }
         val intent = Intent(this, OpenSettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE))
