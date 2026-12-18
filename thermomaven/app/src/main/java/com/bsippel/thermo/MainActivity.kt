@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     private var started = false
     private var tmAttempt = 0
     private var ovenNote: TextView? = null
+    private var probeWait: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -180,12 +181,27 @@ class MainActivity : Activity() {
     private fun renderProbeArea() {
         probeArea.removeAllViews()
         probeCards.clear()
+        probeWait = null
         if (vault.tmEmail == null || vault.tmPasswordMd5 == null) {
             probeArea.addView(tmSignInCard())
             return
         }
         if (devices.isEmpty()) {
-            probeArea.addView(card().apply { addView(text("Looking for your thermometer…", 16f)) })
+            probeArea.addView(card().apply {
+                addView(text("Looking for your thermometer…", 18f, bold = true))
+                probeWait = text(status.text.toString(), 15f).apply { setPadding(0, dp(6), 0, dp(6)) }
+                addView(probeWait)
+                addView(LinearLayout(this@MainActivity).apply {
+                    addView(Button(this@MainActivity).apply {
+                        text = "Retry"
+                        setOnClickListener { probeLink?.close(); probeLink = null; connectProbes() }
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(Button(this@MainActivity).apply {
+                        text = "Diagnostics"
+                        setOnClickListener { showDiagnostics() }
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                })
+            })
             return
         }
         for (d in devices) for (p in d.probes) {
@@ -651,7 +667,14 @@ class MainActivity : Activity() {
     private fun fmt(f: Int, unit: Boolean = true): String =
         Temp.display(f * 10, vault.celsius).toString() + if (unit) unit() else "°"
 
-    private fun setStatus(msg: String) { status.text = msg }
+    private fun setStatus(msg: String) {
+        status.text = msg
+        probeWait?.apply {
+            text = msg
+            // Errors in red, so they don't look like "still working".
+            setTextColor(if (msg.startsWith("Thermometer:") || msg.contains("no thermometer data")) 0xFFE03131.toInt() else status.currentTextColor)
+        }
+    }
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()

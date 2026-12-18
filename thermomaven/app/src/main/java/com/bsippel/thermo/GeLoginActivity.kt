@@ -113,10 +113,22 @@ class GeLoginActivity : Activity() {
                       var u = document.querySelector('input[name=username]');
                       var p = document.querySelector('input[name=password]');
                       var a = document.querySelector('input[name=authorized]');
-                      if (f && a) { a.value = 'yes'; f.submit(); return 'authorize'; }
+                      // The page's forms have no address of their own: GE's scripts set it before
+                      // submitting, so do the same (a bare submit just reloads the page).
+                      if (f && a) {
+                        a.value = 'yes';
+                        if (!f.getAttribute('action')) f.setAttribute('action', '/oauth2/code');
+                        f.submit(); return 'authorize';
+                      }
                       if (f && u && p) {
-                        if (${submittedLogin}) return 'login-again';
-                        u.value = ${JSONObject.quote(email)}; p.value = ${JSONObject.quote(password)}; f.submit(); return 'login';
+                        if (${submittedLogin}) {
+                          var e = document.getElementById('alert_pane');
+                          return 'login-again: ' + (e ? e.innerText.trim() : '');
+                        }
+                        u.value = ${JSONObject.quote(email)}; p.value = ${JSONObject.quote(password)};
+                        if (typeof oauthLogin === 'function') { oauthLogin(); }
+                        else { f.setAttribute('action', '/oauth2/g_authenticate'); f.submit(); }
+                        return 'login';
                       }
                       return 'other';
                     })();
@@ -125,7 +137,10 @@ class GeLoginActivity : Activity() {
                     Diag.log("ge-login", "auto step: $result")
                     when {
                         result?.contains("\"login\"") == true -> submittedLogin = true
-                        result?.contains("login-again") == true -> reveal("GE showed the sign-in form again (wrong password?)")
+                        result?.contains("login-again") == true -> {
+                            reveal("GE showed the sign-in form again: $result")
+                            // Let the person fix it on the page; a successful sign-in still comes back here.
+                        }
                         result?.contains("other") == true -> reveal("GE is asking for something")
                     }
                 }
