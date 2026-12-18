@@ -1,0 +1,6 @@
+<resources>
+    <color name="brand">#FF1F3B5C</color>
+    <color name="music">#FF6A3FB5</color>
+    <color name="movie">#FFC2471B</color>
+    <color name="idle">#FF5F6B7A</color>
+</resources>
