@@ -1,0 +1,60 @@
+# Grill Temps
+
+A simple Android app (Android 10+) for setting cook temperatures without the vendor apps:
+
+- **ThermoMaven G2** (WT07, two probes): one card per probe with the live temperature, a big
+  − / + target, and **Start cook** / **Change target** / **Finish cook**.
+- **GE oven** (SmartHQ Wi-Fi, e.g. GGF600AVSS): Bake, Convection bake, Air fry or Warm at a
+  temperature, change it, or turn the oven off.
+
+Every card has **Quick picks** (chicken thighs, salmon, brisket… / cookies, roast veg, pizza…).
+Each pick shows its **recommended** temperature and the **last** one you used for it; tap
+either to load it, then tap the big button to send it.
+
+## Setup
+
+1. Install `GrillTemps.apk` (allow installs from your browser or files app when asked).
+2. **ThermoMaven:** sign in with the same email and password as the ThermoMaven app, and pick
+   your country. The base station must be on Wi-Fi (the app talks to ThermoMaven's cloud).
+3. **GE oven:** enter your SmartHQ email and password once and tap **Connect oven**. The app fills
+   in GE's own sign-in page by itself; it only shows the page if GE asks for a verification
+   code. After that it stays signed in.
+4. To start the oven from the phone, press **Remote Enable** on the range first. GE requires
+   this; the card tells you when it's off.
+
+°F / °C, signing out and removing the oven are in the **⋮** menu.
+
+## How it works
+
+| | Talks to | How |
+|---|---|---|
+| Probes | `api.iot.thermomaven.com` + ThermoMaven's AWS IoT broker | Signed HTTP for sign-in and commands; MQTT for live readings |
+| Oven | `accounts.brillion.geappliances.com` / `api.brillion.geappliances.com` | OAuth sign-in in a WebView; a websocket that reads and sets the oven's cook mode (ERD `0x5100`) |
+
+Neither company publishes these APIs. The protocols come from community projects that read
+them out of the official apps: [djiesr/ThermoMaven-ha](https://github.com/djiesr/ThermoMaven-ha),
+[kingchddg901/ha-thermomaven](https://github.com/kingchddg901/ha-thermomaven),
+[awgneo/thermomaven-control](https://github.com/awgneo/thermomaven-control) and
+[simbaja/gehome](https://github.com/simbaja/gehome). If ThermoMaven or GE change their servers,
+the app may stop working until it is updated.
+
+**Your passwords.** ThermoMaven only ever receives an MD5 of your password, and that's all
+the app keeps. The GE password is kept so the app can sign in again by itself if GE's long-lived
+token expires. Both are encrypted with a key in the Android Keystore that can't leave the phone,
+and app backups are off.
+
+## Known limits
+
+- Not yet tested on a real G2 or GE range: the code follows the community projects and is unit
+  tested against their formats, but this build hasn't talked to the real servers yet.
+- The G2 ignores **Finish cook** while the probe is still in the meat; docking the probe ends it.
+- Starting a cook with the probe in the dock is refused by the thermometer; take it out first.
+- GE sign-in assumes a US SmartHQ account.
+
+## Build
+
+```sh
+./gradlew assembleDebug testDebugUnitTest
+```
+
+Signed with the repo's shared key in `../signing`, so new builds install over old ones.

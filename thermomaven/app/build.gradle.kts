@@ -1,0 +1,51 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.bsippel.thermo"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.bsippel.thermo"
+        minSdk = 29
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    // Always sign with the repo's shared key so a new version installs over the old one.
+    signingConfigs {
+        create("stable") {
+            storeFile = rootProject.file("../signing/private-dns.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+    buildTypes {
+        debug { signingConfig = signingConfigs.getByName("stable") }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("stable")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    // Live probe readings arrive over ThermoMaven's AWS IoT MQTT broker.
+    implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
+    // The GE oven is reached over a websocket.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("junit:junit:4.13.2")
+    // Android's org.json is a stub in local unit tests; this is the real thing.
+    testImplementation("org.json:json:20240303")
+}
