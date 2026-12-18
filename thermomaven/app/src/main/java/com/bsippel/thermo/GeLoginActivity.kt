@@ -138,8 +138,13 @@ class GeLoginActivity : Activity() {
                     when {
                         result?.contains("\"login\"") == true -> submittedLogin = true
                         result?.contains("login-again") == true -> {
-                            reveal("GE showed the sign-in form again: $result")
-                            // Let the person fix it on the page; a successful sign-in still comes back here.
+                            // GE refused the saved password: go back so it can be typed again in the app.
+                            val why = result.substringAfter("login-again:").trim('"', ' ', '\\').substringBefore("\\n")
+                                .ifBlank { "the email or password is wrong" }
+                            Diag.log("ge-login", "GE refused the sign-in: $why")
+                            setResult(RESULT_CANCELED, Intent().putExtra("error", why))
+                            done = true
+                            finish()
                         }
                         result?.contains("other") == true -> reveal("GE is asking for something")
                     }

@@ -54,6 +54,8 @@ class MainActivity : Activity() {
     private var tmAttempt = 0
     private var ovenNote: TextView? = null
     private var probeWait: TextView? = null
+    private var tmSignInError: String? = null
+    private var geSignInError: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -133,6 +135,9 @@ class MainActivity : Activity() {
                 if (!started) { link.close(); return@execute }
                 probeLink = link
                 main.post { setStatus("Connected — waiting for the thermometer to report…") }
+            } catch (e: SignInRefused) {
+                Diag.log("tm", "sign-in refused: ${e.message}; asking for the password again")
+                main.post { askTmSignIn("ThermoMaven says: ${e.message}") }
             } catch (e: Throwable) {
                 Diag.error("tm", "connect", e)
                 main.post { setStatus("Thermometer: ${e.message ?: e.javaClass.simpleName}") }
@@ -163,6 +168,8 @@ class MainActivity : Activity() {
                     client.send(command())
                 }
                 main.post { toast(done) }
+            } catch (e: SignInRefused) {
+                main.post { askTmSignIn("ThermoMaven says: ${e.message}") }
             } catch (e: Throwable) {
                 Diag.error("tm", "send", e)
                 main.post { toast("Didn't send: ${e.message}") }
@@ -201,6 +208,10 @@ class MainActivity : Activity() {
                         setOnClickListener { showDiagnostics() }
                     }, LinearLayout.LayoutParams(0, -2, 1f))
                 })
+                addView(Button(this@MainActivity, null, android.R.attr.borderlessButtonStyle).apply {
+                    text = "Change email or password"
+                    setOnClickListener { askTmSignIn(null) }
+                })
             })
             return
         }
@@ -215,12 +226,15 @@ class MainActivity : Activity() {
     private fun tmSignInCard(): View = card().apply {
         addView(text("Sign in to ThermoMaven", 20f, bold = true))
         addView(text("The same email and password as the ThermoMaven app.", 14f).apply { alpha = 0.7f })
-        val email = input("Email", InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+        tmSignInError?.let { addView(errorText(it)) }
+        val email = input("Email", InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS).apply { setText(vault.tmEmail.orEmpty()) }
         val pw = input("Password", InputType.TYPE_TEXT_VARIATION_PASSWORD)
         val regions = listOf("US", "CA", "AU", "NZ", "UK", "IE", "DE", "FR", "NL", "ES", "IT", "SE", "ZA")
         val region = Spinner(this@MainActivity).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, regions)
+            setSelection(regions.indexOf(vault.tmRegion ?: "US").coerceAtLeast(0))
         }
+        if (vault.tmEmail != null) pw.requestFocus()
         addView(email); addView(pw); addView(region)
         addView(primaryButton("Sign in") {
             val e = email.text.toString().trim()
@@ -230,6 +244,7 @@ class MainActivity : Activity() {
             vault.tmPasswordMd5 = ThermoMaven.md5(p)
             vault.tmRegion = region.selectedItem as String
             vault.tmToken = null
+            tmSignInError = null
             Diag.log("tm", "Sign in tapped (region ${vault.tmRegion})")
             renderProbeArea()
             connectProbes()
@@ -372,8 +387,14 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQ_GE) return
         val code = data?.getStringExtra("code")
-        Diag.log("ge", "sign-in screen closed: result=$resultCode code=${code != null}")
-        if (code == null) return setOvenNote("GE sign-in didn't finish. ⋮ → Diagnostics shows why.")
+        val refused = data?.getStringExtra("error")
+        Diag.log("ge", "sign-in screen closed: result=$resultCode code=${code != null} refused=${refused != null}")
+        if (refused != null) return askGeSignIn("GE says: $refused")
+        if (code == null) {
+            // Backed out, or it didn't finish: let them try again (or fix the password).
+            if (vault.geRefreshToken == null) return askGeSignIn("GE sign-in didn't finish. Check the password and try again.")
+            return setOvenNote("GE sign-in didn't finish. ⋮ → Diagnostics shows why.")
+        }
         setOvenNote("Connecting to the oven…")
         geIo.execute {
             try {
@@ -410,9 +431,11 @@ class MainActivity : Activity() {
     private fun geSignInCard(): View = card().apply {
         addView(text("Add your GE oven", 20f, bold = true))
         addView(text("Your SmartHQ (GE Appliances app) email and password. Saved encrypted on this phone so it stays signed in.", 14f).apply { alpha = 0.7f })
+        geSignInError?.let { addView(errorText(it)) }
         val email = input("Email", InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS).apply { setText(vault.geEmail.orEmpty()) }
         val pw = input("Password", InputType.TYPE_TEXT_VARIATION_PASSWORD)
         addView(email); addView(pw)
+        if (vault.geEmail != null) pw.requestFocus()
         ovenNote = text("", 14f).apply { alpha = 0.8f }
         addView(ovenNote)
         addView(primaryButton("Connect oven") {
@@ -421,6 +444,7 @@ class MainActivity : Activity() {
             if (e.isEmpty() || p.isEmpty()) return@primaryButton toast("Enter your email and password")
             vault.geEmail = e
             vault.gePassword = p
+            geSignInError = null
             Diag.log("ge", "Connect oven tapped")
             startGeLogin()
         })
@@ -610,6 +634,8 @@ class MainActivity : Activity() {
         PopupMenu(this, anchor).apply {
             menu.add(if (vault.celsius) "Show °F" else "Show °C")
             menu.add("Diagnostics")
+            if (vault.tmEmail != null) menu.add("Change ThermoMaven sign-in")
+            if (vault.geEmail != null || vault.geRefreshToken != null) menu.add("Change GE sign-in")
             if (vault.tmEmail != null) menu.add("Sign out of ThermoMaven")
             if (vault.geEmail != null || vault.geRefreshToken != null) menu.add("Remove GE oven")
             setOnMenuItemClickListener { item ->
@@ -619,6 +645,8 @@ class MainActivity : Activity() {
                         renderProbeArea(); onDevices(devices); renderOvenArea()
                     }
                     "Diagnostics" -> showDiagnostics()
+                    "Change ThermoMaven sign-in" -> askTmSignIn(null)
+                    "Change GE sign-in" -> askGeSignIn(null)
                     "Sign out of ThermoMaven" -> {
                         probeLink?.close(); probeLink = null; tm = null; devices = emptyList()
                         vault.tmEmail = null; vault.tmPasswordMd5 = null; vault.tmToken = null
@@ -634,6 +662,27 @@ class MainActivity : Activity() {
             }
             show()
         }
+    }
+
+    /** Back to the ThermoMaven sign-in form (email kept), forgetting the saved password. */
+    private fun askTmSignIn(error: String?) {
+        probeLink?.close(); probeLink = null; tm = null; devices = emptyList()
+        vault.tmPasswordMd5 = null; vault.tmToken = null
+        tmSignInError = error
+        setStatus(error ?: "")
+        renderProbeArea()
+    }
+
+    /** Back to the GE sign-in form (email kept), forgetting the saved password and sign-in. */
+    private fun askGeSignIn(error: String?) {
+        ovenLink?.close(); ovenLink = null; oven = null
+        vault.gePassword = null; vault.geRefreshToken = null
+        geSignInError = error
+        renderOvenArea()
+    }
+
+    private fun errorText(msg: String) = text(msg, 15f, bold = true).apply {
+        setTextColor(0xFFE03131.toInt()); setPadding(0, dp(6), 0, dp(4))
     }
 
     /** The log, with Share (to send it to whoever is fixing things) and Clear. */

@@ -79,7 +79,11 @@ object ThermoMaven {
         .put("cmdData", data)
 }
 
-class ApiException(message: String, val tokenExpired: Boolean = false) : Exception(message)
+/** [serverCode] is set when the server itself answered and refused (not a network failure). */
+class ApiException(message: String, val tokenExpired: Boolean = false, val serverCode: String? = null) : Exception(message)
+
+/** The account or password was refused at sign-in: ask for it again rather than retrying. */
+class SignInRefused(message: String) : Exception(message)
 
 /** A signed-in ThermoMaven account. Blocking calls: run them off the main thread. */
 class ThermoMavenClient(
@@ -91,13 +95,19 @@ class ThermoMavenClient(
 
     /** Signs in; [passwordMd5] is md5 of the password, which is all the server ever sees. */
     fun login(email: String, passwordMd5: String): JSONObject {
-        val data = post(
+        val data = try {
+            post(
             "/app/account/login",
             JSONObject()
                 .put("accountName", email)
                 .put("accountPassword", passwordMd5)
-                .put("deviceInfo", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} ${android.os.Build.VERSION.RELEASE}"),
-        ) as JSONObject
+                    .put("deviceInfo", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} ${android.os.Build.VERSION.RELEASE}"),
+            ) as JSONObject
+        } catch (e: ApiException) {
+            // The server answered "no" (wrong password, unknown account): not worth retrying.
+            if (e.serverCode != null) throw SignInRefused(e.message?.substringBefore(" (code") ?: "Sign-in refused")
+            throw e
+        }
         token = data.getString("token")
         return data
     }
@@ -165,7 +175,7 @@ class ThermoMavenClient(
             if (json.optString("code") != "0") {
                 val msg = json.optString("msg", json.optString("message", "error ${json.optString("code")}"))
                 val expired = msg.contains("token", ignoreCase = true) || msg.contains("login", ignoreCase = true)
-                throw ApiException("$msg (code ${json.optString("code")})", tokenExpired = expired)
+                throw ApiException("$msg (code ${json.optString("code")})", tokenExpired = expired, serverCode = json.optString("code"))
             }
             return json.opt("data")
         } finally {

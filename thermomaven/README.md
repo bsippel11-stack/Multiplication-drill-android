@@ -22,7 +22,7 @@ either to load it, then tap the big button to send it.
 4. To start the oven from the phone, press **Remote Enable** on the range first. GE requires
    this; the card tells you when it's off.
 
-°F / °C, signing out and removing the oven are in the **⋮** menu.
+°F / °C, changing either sign-in, signing out and removing the oven are in the **⋮** menu. A wrong password takes you back to the sign-in form, with the email already filled in.
 
 ## When something doesn't work
 
