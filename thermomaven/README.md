@@ -24,6 +24,13 @@ either to load it, then tap the big button to send it.
 
 °F / °C, signing out and removing the oven are in the **⋮** menu.
 
+## When something doesn't work
+
+**⋮ → Diagnostics** shows a log of every sign-in and connection step, and **Share** sends it
+(by email, message, or pasted into Claude). It never contains passwords or tokens; emails and
+long ids are masked. If a step stalls the app says so after about 30 seconds instead of
+spinning, and the GE sign-in screen has a **Show the page** button.
+
 ## How it works
 
 | | Talks to | How |

@@ -3,33 +3,47 @@ package com.bsippel.thermo
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import org.json.JSONObject
 
 /**
  * Signs in to GE SmartHQ on GE's own page. With a saved email and password it fills them in
- * and submits by itself, and approves the app; the page only shows if GE asks for something
- * more, such as a verification code. Returns the OAuth code as the "code" extra.
+ * and submits by itself, and approves the app; the page shows if GE asks for anything more
+ * (such as a verification code), if a step stalls, or when "Show the page" is tapped.
+ * Returns the OAuth code as the "code" extra.
  */
 class GeLoginActivity : Activity() {
+    private val main = Handler(Looper.getMainLooper())
     private lateinit var web: WebView
     private lateinit var cover: View
     private var autoTries = 0
+    private var submittedLogin = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Diag.init(this)
         val email = intent.getStringExtra("email").orEmpty()
         val password = intent.getStringExtra("password").orEmpty()
+        val auto = email.isNotBlank() && password.isNotBlank()
+        Diag.log("ge-login", "opening GE sign-in (auto-fill: $auto)")
 
         // A fresh sign-in every time, in GE's US region.
         CookieManager.getInstance().removeAllCookies(null)
@@ -38,58 +52,112 @@ class GeLoginActivity : Activity() {
         web = WebView(this)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
-        cover = FrameLayout(this).apply {
+        cover = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
             setBackgroundColor(0xFF1E1E1E.toInt())
-            addView(ProgressBar(this@GeLoginActivity), FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
-            addView(
-                TextView(this@GeLoginActivity).apply { text = "Signing in to GE…"; setTextColor(0xFFFFFFFF.toInt()); textSize = 16f },
-                FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.BOTTOM).apply { bottomMargin = 200 },
-            )
-            // Nothing saved to fill in: let the person use the page.
-            visibility = if (email.isBlank() || password.isBlank()) View.GONE else View.VISIBLE
+            addView(ProgressBar(this@GeLoginActivity))
+            addView(TextView(this@GeLoginActivity).apply {
+                text = "Signing in to GE…"; setTextColor(0xFFFFFFFF.toInt()); textSize = 16f; setPadding(0, 24, 0, 24)
+            })
+            addView(Button(this@GeLoginActivity).apply {
+                text = "Show the page"
+                setOnClickListener { reveal("tapped Show the page") }
+            })
+            visibility = if (auto) View.VISIBLE else View.GONE
         }
         setContentView(FrameLayout(this).apply { addView(web); addView(cover) })
 
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                catchRedirect(request.url)
+        // Never leave the spinner up for ever.
+        main.postDelayed({ if (cover.visibility == View.VISIBLE) reveal("still not signed in after 25 s") }, 25_000)
 
-            @Deprecated("Deprecated in Java")
-            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = catchRedirect(Uri.parse(url))
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                Diag.log("ge-login", "navigate ${clean(request.url)} (redirect=${request.isRedirect}, ${request.method})")
+                return catchRedirect(request.url)
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                Diag.log("ge-login", "page start ${clean(Uri.parse(url))}")
+                // A redirect to the app's address can arrive here instead of above.
+                if (catchRedirect(Uri.parse(url))) view.stopLoading()
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                Diag.log("ge-login", "load error ${error.errorCode} ${error.description} at ${clean(request.url)} (main=${request.isForMainFrame})")
+                if (request.isForMainFrame && !catchRedirect(request.url)) reveal("the page failed to load")
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (request.isForMainFrame) Diag.log("ge-login", "HTTP ${response.statusCode} at ${clean(request.url)}")
+            }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (email.isBlank() || password.isBlank()) return
+                Diag.log("ge-login", "page done ${clean(Uri.parse(url))}")
+                // Note what's on the page: forms and their fields (names only, never values).
+                view.evaluateJavascript(
+                    """(function(){var o=[];document.querySelectorAll('form').forEach(function(f){var n=[];
+                       f.querySelectorAll('input,button').forEach(function(i){n.push(i.name||i.id||i.type)});
+                       o.push((f.id||'(no id)')+'->'+(f.getAttribute('action')||'')+' ['+n.join(',')+']')});
+                       var a=document.getElementById('alert_pane');
+                       return 'title='+document.title+' forms='+o.join(' | ')+(a?' alert='+a.innerText.trim():'');})();""",
+                ) { Diag.log("ge-login", "page has: ${it?.take(600)}") }
+
+                if (!auto || cover.visibility != View.VISIBLE) return
                 autoTries++
-                if (autoTries > 6) { cover.visibility = View.GONE; return }
+                if (autoTries > 6) { reveal("too many pages"); return }
                 // Fill and submit the sign-in form; approve the app if asked; otherwise show the page.
                 val js = """
                     (function(){
                       var f = document.getElementById('frmsignin');
                       var u = document.querySelector('input[name=username]');
                       var p = document.querySelector('input[name=password]');
-                      if (f && u && p) { u.value = ${JSONObject.quote(email)}; p.value = ${JSONObject.quote(password)}; f.submit(); return 'login'; }
                       var a = document.querySelector('input[name=authorized]');
                       if (f && a) { a.value = 'yes'; f.submit(); return 'authorize'; }
+                      if (f && u && p) {
+                        if (${submittedLogin}) return 'login-again';
+                        u.value = ${JSONObject.quote(email)}; p.value = ${JSONObject.quote(password)}; f.submit(); return 'login';
+                      }
                       return 'other';
                     })();
                 """.trimIndent()
                 view.evaluateJavascript(js) { result ->
-                    if (result?.contains("other") == true) cover.visibility = View.GONE
+                    Diag.log("ge-login", "auto step: $result")
+                    when {
+                        result?.contains("\"login\"") == true -> submittedLogin = true
+                        result?.contains("login-again") == true -> reveal("GE showed the sign-in form again (wrong password?)")
+                        result?.contains("other") == true -> reveal("GE is asking for something")
+                    }
                 }
             }
         }
         web.loadUrl(Ge.authorizeUrl())
     }
 
+    private fun reveal(why: String) {
+        if (cover.visibility == View.GONE) return
+        Diag.log("ge-login", "showing the page: $why")
+        cover.visibility = View.GONE
+    }
+
+    /** The address without its query (which can hold codes). */
+    private fun clean(uri: Uri): String = "${uri.scheme}://${uri.host}${uri.path}" + if (uri.query != null) "?…" else ""
+
+    private var done = false
+
     private fun catchRedirect(uri: Uri): Boolean {
         if (!uri.toString().startsWith(Ge.REDIRECT_URI.substringBefore("://"))) return false
+        if (done) return true
+        done = true
         val code = uri.getQueryParameter("code")
+        Diag.log("ge-login", "got the app redirect: code=${code != null} error=${uri.getQueryParameter("error")}")
         setResult(if (code != null) RESULT_OK else RESULT_CANCELED, Intent().putExtra("code", code))
         finish()
         return true
     }
 
     override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
         web.destroy()
         super.onDestroy()
     }

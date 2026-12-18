@@ -29,7 +29,9 @@ import java.util.concurrent.TimeUnit
 class MainActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor()
+    // Separate threads, so a stuck thermometer step can't hold up the oven or the other way round.
+    private val tmIo = Executors.newSingleThreadExecutor()
+    private val geIo = Executors.newSingleThreadExecutor()
     private lateinit var vault: Vault
     private lateinit var lastUsed: LastUsed
     private val http = OkHttpClient.Builder().pingInterval(0, TimeUnit.SECONDS).build()
@@ -49,9 +51,12 @@ class MainActivity : Activity() {
     private var oven: OvenState? = null
     private var ovenCard: OvenCard? = null
     private var started = false
+    private var tmAttempt = 0
+    private var ovenNote: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Diag.init(this)
         vault = Vault(this)
         lastUsed = LastUsed(vault.prefs)
 
@@ -93,27 +98,43 @@ class MainActivity : Activity() {
 
     private fun connectProbes() {
         val email = vault.tmEmail ?: return
-        val pw = vault.tmPasswordMd5 ?: return
+        val pw = vault.tmPasswordMd5
+        if (pw == null) { Diag.log("tm", "no saved password; sign in again"); return }
         val region = vault.tmRegion ?: "US"
         setStatus("Connecting to the thermometer…")
-        io.execute {
+        Diag.log("tm", "connecting: region $region, saved token ${vault.tmToken != null}")
+        val attempt = ++tmAttempt
+        // If nothing has shown up in 30 s, say so instead of spinning.
+        main.postDelayed({
+            if (attempt == tmAttempt && devices.isEmpty() && started) {
+                Diag.log("tm", "watchdog: no thermometer data after 30 s (status: ${status.text})")
+                setStatus("${status.text} — no thermometer data yet. ⋮ → Diagnostics shows what happened.")
+            }
+        }, 30_000)
+        tmIo.execute {
             try {
                 val client = ThermoMavenClient(region, vault.deviceSn, vault.tmToken)
-                if (client.token == null) loginTm(client, email, pw)
+                if (client.token == null) {
+                    main.post { setStatus("Signing in to ThermoMaven…") }
+                    loginTm(client, email, pw)
+                }
                 tm = client
+                main.post { setStatus("Opening the live feed…") }
                 val link = ProbeLink(client, region, { list -> main.post { onDevices(list) } }, { msg -> main.post { setStatus(msg) } })
                 try {
                     link.connect()
                 } catch (e: ApiException) {
                     if (!e.tokenExpired) throw e
+                    Diag.log("tm", "token refused; signing in again")
                     loginTm(client, email, pw)
                     link.connect()
                 }
                 if (!started) { link.close(); return@execute }
                 probeLink = link
-                main.post { setStatus("Connected") }
-            } catch (e: Exception) {
-                main.post { setStatus("Thermometer: ${e.message ?: "couldn't connect"}") }
+                main.post { setStatus("Connected — waiting for the thermometer to report…") }
+            } catch (e: Throwable) {
+                Diag.error("tm", "connect", e)
+                main.post { setStatus("Thermometer: ${e.message ?: e.javaClass.simpleName}") }
             }
         }
     }
@@ -121,6 +142,7 @@ class MainActivity : Activity() {
     private fun loginTm(client: ThermoMavenClient, email: String, pwMd5: String) {
         val data = client.login(email, pwMd5)
         vault.tmToken = client.token
+        Diag.log("tm", "signed in; unit=${data.optJSONObject("setting")?.optString("temperatureUnit")}")
         if (vault.get("unit.chosen") == null) {
             vault.celsius = data.optJSONObject("setting")?.optString("temperatureUnit") == "C"
         }
@@ -129,9 +151,10 @@ class MainActivity : Activity() {
     /** Sends a ThermoMaven command, signing in again once if the token has expired. */
     private fun sendTm(command: () -> org.json.JSONObject, done: String) {
         val client = tm ?: return toast("Not connected yet")
-        io.execute {
+        tmIo.execute {
             try {
                 try {
+                    Diag.log("tm", "sending: ${command().optJSONObject("cmdData")}")
                     client.send(command())
                 } catch (e: ApiException) {
                     if (!e.tokenExpired) throw e
@@ -139,7 +162,8 @@ class MainActivity : Activity() {
                     client.send(command())
                 }
                 main.post { toast(done) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                Diag.error("tm", "send", e)
                 main.post { toast("Didn't send: ${e.message}") }
             }
         }
@@ -190,6 +214,7 @@ class MainActivity : Activity() {
             vault.tmPasswordMd5 = ThermoMaven.md5(p)
             vault.tmRegion = region.selectedItem as String
             vault.tmToken = null
+            Diag.log("tm", "Sign in tapped (region ${vault.tmRegion})")
             renderProbeArea()
             connectProbes()
         })
@@ -281,20 +306,23 @@ class MainActivity : Activity() {
 
     private fun connectOven() {
         val refresh = vault.geRefreshToken ?: return
-        io.execute {
+        Diag.log("ge", "connecting with the saved sign-in")
+        geIo.execute {
             try {
                 val tokens = try {
                     GeAuth(http).refresh(refresh)
                 } catch (e: ApiException) {
                     if (!e.tokenExpired) throw e
                     // The refresh token ran out: sign in again with the saved password.
+                    Diag.log("ge", "saved sign-in expired; signing in again")
                     main.post { startGeLogin() }
                     return@execute
                 }
                 tokens.optString("refresh_token").takeIf { it.isNotBlank() }?.let { vault.geRefreshToken = it }
                 openOvenLink(tokens.getString("access_token"))
-            } catch (e: Exception) {
-                main.post { setOvenNote("Oven: ${e.message ?: "couldn't connect"}") }
+            } catch (e: Throwable) {
+                Diag.error("ge", "connect", e)
+                main.post { setOvenNote("Oven: ${e.message ?: e.javaClass.simpleName}") }
             }
         }
     }
@@ -304,7 +332,7 @@ class MainActivity : Activity() {
         if (!started) return
         val link = GeOvenLink(http, { s -> main.post { oven = s; ovenCard?.bind(s) ?: renderOvenArea() } }) { msg ->
             main.post {
-                toast(msg)
+                setOvenNote(msg)
                 // Reconnect after a dropped link, with a fresh token.
                 if (msg.startsWith("Lost") && started) main.postDelayed({ if (started) connectOven() }, 5000)
             }
@@ -327,16 +355,20 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQ_GE) return
-        val code = data?.getStringExtra("code") ?: return setOvenNote("GE sign-in didn't finish")
+        val code = data?.getStringExtra("code")
+        Diag.log("ge", "sign-in screen closed: result=$resultCode code=${code != null}")
+        if (code == null) return setOvenNote("GE sign-in didn't finish. ⋮ → Diagnostics shows why.")
         setOvenNote("Connecting to the oven…")
-        io.execute {
+        geIo.execute {
             try {
                 val tokens = GeAuth(http).exchangeCode(code)
-                vault.geRefreshToken = tokens.getString("refresh_token")
-                main.post { renderOvenArea() }
+                vault.geRefreshToken = tokens.optString("refresh_token").ifBlank { null }
+                if (vault.geRefreshToken == null) Diag.log("ge", "no refresh token came back; will need to sign in each time")
+                main.post { renderOvenArea(); setOvenNote("Connecting to the oven…") }
                 openOvenLink(tokens.getString("access_token"))
-            } catch (e: Exception) {
-                main.post { setOvenNote("Oven: ${e.message}") }
+            } catch (e: Throwable) {
+                Diag.error("ge", "finish sign-in", e)
+                main.post { setOvenNote("Oven: ${e.message ?: e.javaClass.simpleName}") }
             }
         }
     }
@@ -355,7 +387,8 @@ class MainActivity : Activity() {
     }
 
     private fun setOvenNote(msg: String) {
-        ovenCard?.note(msg) ?: toast(msg)
+        // Before the oven card exists (still signing in), show it on the sign-in card's status line.
+        ovenCard?.note(msg) ?: run { ovenNote?.text = msg; toast(msg) }
     }
 
     private fun geSignInCard(): View = card().apply {
@@ -364,12 +397,15 @@ class MainActivity : Activity() {
         val email = input("Email", InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS).apply { setText(vault.geEmail.orEmpty()) }
         val pw = input("Password", InputType.TYPE_TEXT_VARIATION_PASSWORD)
         addView(email); addView(pw)
+        ovenNote = text("", 14f).apply { alpha = 0.8f }
+        addView(ovenNote)
         addView(primaryButton("Connect oven") {
             val e = email.text.toString().trim()
             val p = pw.text.toString()
             if (e.isEmpty() || p.isEmpty()) return@primaryButton toast("Enter your email and password")
             vault.geEmail = e
             vault.gePassword = p
+            Diag.log("ge", "Connect oven tapped")
             startGeLogin()
         })
     }
@@ -557,6 +593,7 @@ class MainActivity : Activity() {
     private fun showMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
             menu.add(if (vault.celsius) "Show °F" else "Show °C")
+            menu.add("Diagnostics")
             if (vault.tmEmail != null) menu.add("Sign out of ThermoMaven")
             if (vault.geEmail != null || vault.geRefreshToken != null) menu.add("Remove GE oven")
             setOnMenuItemClickListener { item ->
@@ -565,6 +602,7 @@ class MainActivity : Activity() {
                         vault.celsius = !vault.celsius; vault.put("unit.chosen", "1")
                         renderProbeArea(); onDevices(devices); renderOvenArea()
                     }
+                    "Diagnostics" -> showDiagnostics()
                     "Sign out of ThermoMaven" -> {
                         probeLink?.close(); probeLink = null; tm = null; devices = emptyList()
                         vault.tmEmail = null; vault.tmPasswordMd5 = null; vault.tmToken = null
@@ -580,6 +618,31 @@ class MainActivity : Activity() {
             }
             show()
         }
+    }
+
+    /** The log, with Share (to send it to whoever is fixing things) and Clear. */
+    private fun showDiagnostics() {
+        Diag.log("app", "state: thermometer=${status.text} devices=${devices.size} probes=${devices.sumOf { it.probes.size }} " +
+            "ovenSignedIn=${vault.geRefreshToken != null} oven=${oven?.let { "${it.online}/${it.stateHex}/${it.modeCode}/${it.targetF}" }}")
+        val body = TextView(this).apply {
+            text = Diag.text().ifEmpty { "(empty)" }
+            typeface = Typeface.MONOSPACE; textSize = 11f; setTextIsSelectable(true)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val scroll = ScrollView(this).apply { addView(body) }
+        AlertDialog.Builder(this).setTitle("Diagnostics").setView(scroll)
+            .setPositiveButton("Share") { _, _ ->
+                startActivity(Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_SUBJECT, "Grill Temps diagnostics")
+                        .putExtra(Intent.EXTRA_TEXT, Diag.text()),
+                    "Share diagnostics",
+                ))
+            }
+            .setNeutralButton("Clear") { _, _ -> Diag.clear() }
+            .setNegativeButton("Close", null)
+            .show()
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun unit() = if (vault.celsius) "°C" else "°F"

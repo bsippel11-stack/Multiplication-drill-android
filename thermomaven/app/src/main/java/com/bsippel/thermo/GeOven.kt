@@ -143,14 +143,22 @@ class GeAuth(private val http: OkHttpClient) {
             .header("Authorization", okhttp3.Credentials.basic(Ge.CLIENT_ID, Ge.CLIENT_SECRET))
             .post(form)
             .build()
+        Diag.log("ge", "POST /oauth2/token grant=${grantOf(form)}")
         http.newCall(req).execute().use { r ->
             val text = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw ApiException("GE sign-in answered ${r.code}", tokenExpired = r.code in 400..499)
+            if (!r.isSuccessful) {
+                Diag.log("ge", "token -> HTTP ${r.code}: ${text.take(300)}")
+                throw ApiException("GE sign-in answered ${r.code}", tokenExpired = r.code in 400..499)
+            }
             val json = JSONObject(text)
+            Diag.log("ge", "token -> HTTP ${r.code} keys=${json.keys().asSequence().toList()} expires_in=${json.opt("expires_in")}")
             if (!json.has("access_token")) throw ApiException("GE sign-in gave no token", tokenExpired = true)
             return json
         }
     }
+
+    private fun grantOf(form: FormBody): String =
+        (0 until form.size).firstOrNull { form.name(it) == "grant_type" }?.let { form.value(it) } ?: "?"
 
     /** The websocket address for this access token. */
     fun websocketUrl(accessToken: String): String {
@@ -158,9 +166,16 @@ class GeAuth(private val http: OkHttpClient) {
             .url("${Ge.API_URL}/v1/websocket")
             .header("Authorization", "Bearer $accessToken")
             .build()
+        Diag.log("ge", "GET /v1/websocket")
         http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw ApiException("GE answered ${r.code}", tokenExpired = r.code == 401 || r.code == 403)
-            return JSONObject(r.body?.string().orEmpty()).getString("endpoint")
+            val text = r.body?.string().orEmpty()
+            if (!r.isSuccessful) {
+                Diag.log("ge", "websocket address -> HTTP ${r.code}: ${text.take(300)}")
+                throw ApiException("GE answered ${r.code}", tokenExpired = r.code == 401 || r.code == 403)
+            }
+            val endpoint = JSONObject(text).getString("endpoint")
+            Diag.log("ge", "websocket address -> ${endpoint.substringBefore("?")}")
+            return endpoint
         }
     }
 }
@@ -185,6 +200,7 @@ class GeOvenLink(
         close()
         socket = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                Diag.log("ge", "websocket open (HTTP ${response.code}); subscribing and listing appliances")
                 webSocket.send(
                     JSONObject().put("kind", "websocket#subscribe").put("action", "subscribe")
                         .put("resources", JSONArray().put("/appliance/*/erd/*")).toString(),
@@ -193,10 +209,16 @@ class GeOvenLink(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                runCatching { handle(webSocket, JSONObject(text)) }
+                Diag.log("ge", "<- ${text.take(400)}")
+                runCatching { handle(webSocket, JSONObject(text)) }.onFailure { Diag.error("ge", "reading message", it) }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                Diag.log("ge", "websocket closed $code $reason")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                Diag.error("ge", "websocket (HTTP ${response?.code})", t)
                 state = state.copy(online = false)
                 onState(state)
                 onError("Lost the oven connection: ${t.message ?: "network error"}")
@@ -218,6 +240,7 @@ class GeOvenLink(
                         // An oven, else the first appliance there is.
                         val oven = items.firstOrNull { it.optString("type").contains("OVEN", true) || it.optString("type").contains("RANGE", true) }
                             ?: items.firstOrNull() ?: run { onError("No GE appliance on this SmartHQ account"); return }
+                        Diag.log("ge", "appliances: " + items.joinToString { "${it.optString("type")}/${it.optString("nickname")}/${it.optString("online")}" })
                         mac = oven.optString("applianceId").uppercase()
                         state = state.copy(
                             name = oven.optString("nickname").ifBlank { "Oven" },
@@ -264,8 +287,13 @@ class GeOvenLink(
     fun turnOff(): Boolean = setCook(Ge.OFF)
 
     private fun setCook(value: String): Boolean {
-        val u = userId ?: return false
-        val m = mac ?: return false
+        val u = userId
+        val m = mac
+        if (u == null || m == null) {
+            Diag.log("ge", "can't set the oven yet: userId=${u != null} oven=${m != null}")
+            return false
+        }
+        Diag.log("ge", "-> set ${Ge.ERD_COOK_MODE} = $value")
         return socket?.send(Ge.setErdFrame(u, m, Ge.ERD_COOK_MODE, value).toString()) ?: false
     }
 

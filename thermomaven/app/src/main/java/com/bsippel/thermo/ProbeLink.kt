@@ -30,9 +30,12 @@ class ProbeLink(
     /** Blocking: fetches the certificate and connects. Run off the main thread. */
     fun connect() {
         val cert = api.mqttCert()
+        Diag.log("mqtt", "certificate: keys=${cert.keys().asSequence().toList()} topics=${cert.optJSONArray("subTopics")}")
         val p12 = URL(cert.getString("p12Url")).openStream().use { it.readBytes() }
+        Diag.log("mqtt", "downloaded certificate file: ${p12.size} bytes")
         val password = cert.getString("p12Password").toCharArray()
         val keyStore = KeyStore.getInstance("PKCS12").apply { load(p12.inputStream(), password) }
+        Diag.log("mqtt", "certificate opened: entries=${keyStore.aliases().toList().size}")
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keyStore, password) }
         val ssl = SSLContext.getInstance("TLSv1.2").apply { init(kmf.keyManagers, null, null) }
 
@@ -41,20 +44,31 @@ class ProbeLink(
         val idRegion = clientId.split("-").getOrNull(2) ?: region
         topics.addAll(cert.optJSONArray("subTopics")?.strings() ?: emptyList())
 
-        val c = MqttClient("ssl://${ThermoMaven.broker(idRegion)}:8883", clientId, MemoryPersistence())
+        val uri = "ssl://${ThermoMaven.broker(idRegion)}:8883"
+        Diag.log("mqtt", "connecting to $uri as $clientId (region $idRegion)")
+        val c = MqttClient(uri, clientId, MemoryPersistence())
         c.setCallback(object : MqttCallbackExtended {
             override fun connectComplete(reconnect: Boolean, serverURI: String?) {
-                topics.forEach { runCatching { c.subscribe(it, 0) } }
+                Diag.log("mqtt", "connected (reconnect=$reconnect); subscribing to ${topics.size} topics")
+                topics.forEach { t ->
+                    runCatching { c.subscribe(t, 0) }
+                        .onSuccess { Diag.log("mqtt", "subscribed $t") }
+                        .onFailure { Diag.error("mqtt", "subscribe $t", it) }
+                }
                 // Listing devices over HTTP makes the broker send user:device:list.
-                Thread { runCatching { api.pokeDeviceList() } }.start()
+                Thread {
+                    runCatching { api.pokeDeviceList() }.onFailure { Diag.error("tm", "device list", it) }
+                }.start()
             }
 
             override fun connectionLost(cause: Throwable?) {
+                cause?.let { Diag.error("mqtt", "connection lost", it) } ?: Diag.log("mqtt", "connection lost")
                 onError("Lost the thermometer connection; reconnecting…")
             }
 
             override fun messageArrived(topic: String, message: MqttMessage) {
                 runCatching { handle(topic, JSONObject(String(message.payload, Charsets.UTF_8))) }
+                    .onFailure { Diag.error("mqtt", "reading message on $topic", it) }
             }
 
             override fun deliveryComplete(token: IMqttDeliveryToken?) {}
@@ -62,17 +76,21 @@ class ProbeLink(
         val options = MqttConnectOptions().apply {
             isCleanSession = true
             keepAliveInterval = 30
+            connectionTimeout = 20
             isAutomaticReconnect = true
             mqttVersion = MqttConnectOptions.MQTT_VERSION_3_1_1
             socketFactory = ssl.socketFactory
         }
         c.connect(options)
+        Diag.log("mqtt", "connect() returned")
         client = c
     }
 
     private fun handle(topic: String, msg: JSONObject) {
         val type = msg.optString("cmdType")
-        val data = msg.optJSONObject("cmdData") ?: return
+        val data = msg.optJSONObject("cmdData")
+        Diag.log("mqtt", "message $type on $topic" + summary(type, data))
+        if (data == null) return
         when {
             type == "user:device:list" -> {
                 for ((device, deviceTopics) in Device.parseList(data)) {
@@ -100,7 +118,17 @@ class ProbeLink(
         }
     }
 
+    private fun summary(type: String, data: JSONObject?): String = when {
+        data == null -> " (no cmdData)"
+        type == "user:device:list" -> " devices=" + (data.optJSONArray("devices")?.objects()
+            ?.joinToString { "${it.optString("deviceModel")}/${it.optString("deviceName")} id=${it.optString("deviceId").isNotBlank()}" } ?: "none")
+        type.endsWith(":status:report") -> " ${data.optString("globalStatus")} probes=" + (data.optJSONArray("probes")?.objects()
+            ?.joinToString { "${it.optString("probeColor")}:${it.optString("cookingState")}:${it.opt("curTemperature")}" } ?: "none")
+        else -> " " + data.toString().take(200)
+    }
+
     fun close() {
+        Diag.log("mqtt", "closing")
         runCatching { client?.disconnectForcibly(1000, 1000) }
         runCatching { client?.close() }
         client = null

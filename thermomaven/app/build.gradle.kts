@@ -11,8 +11,8 @@ android {
         applicationId = "com.bsippel.thermo"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     // Always sign with the repo's shared key so a new version installs over the old one.
@@ -31,6 +31,7 @@ android {
             signingConfig = signingConfigs.getByName("stable")
         }
     }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

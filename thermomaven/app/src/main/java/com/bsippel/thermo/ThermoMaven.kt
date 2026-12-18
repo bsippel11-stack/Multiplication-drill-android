@@ -115,6 +115,16 @@ class ThermoMavenClient(
         post("/app/command/send", command)
     }
 
+    /** What came back, without the values: the keys of an object, or a list's length. */
+    private fun describe(data: Any?): String = when (data) {
+        is JSONObject -> " data keys=" + data.keys().asSequence().toList()
+        is JSONArray -> " data items=${data.length()}" +
+            (0 until data.length()).mapNotNull { data.optJSONObject(it) }
+                .joinToString(prefix = " ", separator = ", ") { "${it.optString("deviceModel")}:${it.optString("deviceName")}" }
+        null, JSONObject.NULL -> ""
+        else -> " data=${data.toString().take(60)}"
+    }
+
     private fun post(path: String, body: JSONObject): Any? {
         val bodyStr = if (body.length() == 0) "" else body.toString()
         val headers = mapOf(
@@ -137,16 +147,25 @@ class ThermoMavenClient(
             conn.setRequestProperty("x-sign", ThermoMaven.sign(headers, bodyStr))
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("User-Agent", "okhttp/4.12.0")
+            Diag.log("tm", "POST $base$path (token: ${if (token == null) "none" else "yes"})")
+            val started = System.currentTimeMillis()
             conn.outputStream.use { it.write(bodyStr.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val text = (if (code < 400) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code != 200) throw ApiException("ThermoMaven answered HTTP $code", tokenExpired = code == 401)
+            val ms = System.currentTimeMillis() - started
+            if (code != 200) {
+                Diag.log("tm", "$path -> HTTP $code in ${ms}ms: ${text.take(300)}")
+                throw ApiException("ThermoMaven answered HTTP $code", tokenExpired = code == 401)
+            }
             val json = JSONObject(text)
+            // Never log data: it holds the token. The code and message say what went wrong.
+            Diag.log("tm", "$path -> code=${json.optString("code")} msg=${json.optString("msg", json.optString("message"))} in ${ms}ms" +
+                describe(json.opt("data")))
             if (json.optString("code") != "0") {
                 val msg = json.optString("msg", json.optString("message", "error ${json.optString("code")}"))
                 val expired = msg.contains("token", ignoreCase = true) || msg.contains("login", ignoreCase = true)
-                throw ApiException(msg, tokenExpired = expired)
+                throw ApiException("$msg (code ${json.optString("code")})", tokenExpired = expired)
             }
             return json.opt("data")
         } finally {
