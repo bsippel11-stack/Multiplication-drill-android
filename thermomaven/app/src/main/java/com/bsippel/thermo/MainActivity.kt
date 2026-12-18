@@ -121,6 +121,20 @@ class MainActivity : Activity() {
         }
         root.addView(stopButton, LinearLayout.LayoutParams(-1, dp(44)))
 
+        // Android 15 draws apps under the status bar and the back / home / recents buttons:
+        // pad by exactly their size (plus a little room), whatever navigation the phone uses.
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val (l, t, r, b) = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                listOf(bars.left, bars.top, bars.right, bars.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                listOf(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            }
+            v.setPadding(dp(12) + l, dp(8) + t, dp(12) + r, dp(16) + b)
+            insets
+        }
+
         // Fills the screen; only scrolls on very small screens or with very large text.
         setContentView(ScrollView(this).apply { isFillViewport = true; addView(root) })
 

@@ -51,6 +51,23 @@ class ScreenshotTest {
         call("applySetup", Presets.COOKS.first(), Presets.COOKS.first().recommended)
         controller.visible()
 
+        // A real phone's status bar (24dp) and 3-button navigation bar (48dp) over the app.
+        val density = a.resources.displayMetrics.density
+        val insets = android.view.WindowInsets.Builder()
+            .setInsets(android.view.WindowInsets.Type.statusBars(), android.graphics.Insets.of(0, (24 * density).toInt(), 0, 0))
+            .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0, 0, 0, (48 * density).toInt()))
+            .build()
+        val content = (findScroll(a.window.decorView)!!).getChildAt(0)
+        content.dispatchApplyWindowInsets(insets)
+        val navBarTop = a.resources.displayMetrics.heightPixels - (48 * density).toInt()
+        a.window.decorView.apply {
+            measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(a.resources.displayMetrics.widthPixels, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(a.resources.displayMetrics.heightPixels, android.view.View.MeasureSpec.EXACTLY),
+            )
+            layout(0, 0, measuredWidth, measuredHeight)
+        }
+
         val scroll = a.window.decorView.rootView
         val w = scroll.width.takeIf { it > 0 } ?: a.resources.displayMetrics.widthPixels
         val h = scroll.height.takeIf { it > 0 } ?: a.resources.displayMetrics.heightPixels
@@ -59,10 +76,27 @@ class ScreenshotTest {
         val out = File("build/screenshots/$name.png").apply { parentFile!!.mkdirs() }
         out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
+        // Draw the pretend navigation bar, to see what it would cover.
+        Canvas(bitmap).drawRect(0f, navBarTop.toFloat(), w.toFloat(), h.toFloat(),
+            android.graphics.Paint().apply { color = 0xCC000000.toInt() })
+        out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
         val sv = findScroll(a.window.decorView)!!
-        val content = sv.getChildAt(0)
         println("$name: screen ${sv.height}px, content ${content.height}px -> ${out.absolutePath}")
         assertTrue("$name needs scrolling: content ${content.height} > screen ${sv.height}", content.height <= sv.height)
+
+        // The lowest button must end above the navigation bar.
+        val stop = findText(a.window.decorView, "Stop everything")!!
+        val loc = IntArray(2).also { stop.getLocationInWindow(it) }
+        val bottom = loc[1] + stop.height
+        println("$name: Stop button bottom $bottom, navigation bar starts $navBarTop")
+        assertTrue("$name: Stop button (bottom $bottom) is under the navigation bar ($navBarTop)", bottom <= navBarTop)
+    }
+
+    private fun findText(v: android.view.View, text: String): android.view.View? = when {
+        v is android.widget.TextView && v.text.toString().equals(text, ignoreCase = true) -> v
+        v is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { findText(v.getChildAt(it), text) }
+        else -> null
     }
 
     private fun findScroll(v: android.view.View): ScrollView? = when (v) {
