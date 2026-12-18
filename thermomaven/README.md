@@ -1,4 +1,4 @@
-# Grill Temps
+# Probity
 
 A simple Android app (Android 10+) that runs a cook from one screen, no scrolling:
 
@@ -11,12 +11,17 @@ A simple Android app (Android 10+) that runs a cook from one screen, no scrollin
   oven. Then one button, **Start cooking** (or **Update cook**), starts the oven and sets up both
   probes. **Stop everything** turns the oven off and finishes the probe cooks.
 
+At the bottom of the food list, **+ Add a food** looks up a food in a built-in guide of about
+70 foods (poultry, beef, pork, lamb, game, fish, bakes, breads; works offline). Typing fills in
+the best match's probe and oven temperatures; tap another match or adjust, then Save. Your foods
+show with a ★ and can be removed by holding them.
+
 Probes in the dock are skipped, and the oven is only started when Remote Enable is on; the app
 says what it skipped.
 
 ## Setup
 
-1. Install `GrillTemps.apk` (allow installs from your browser or files app when asked).
+1. Install `Probity.apk` (allow installs from your browser or files app when asked).
 2. **ThermoMaven:** sign in with the same email and password as the ThermoMaven app, and pick
    your country. The base station must be on Wi-Fi (the app talks to ThermoMaven's cloud).
 3. **GE oven:** enter your SmartHQ email and password once and tap **Connect oven**. The app fills
@@ -68,6 +73,7 @@ and app backups are off.
 ```
 
 `ScreenshotTest` draws the main screen at two phone sizes into `app/build/screenshots/` and
-fails if it would need scrolling.
+fails if it would need scrolling or if the bottom button sits under the navigation bar.
+`IconTest` and `AddFoodScreenshotTest` draw the icon and the Add a food window there too.
 
 Signed with the repo's shared key in `../signing`, so new builds install over old ones.

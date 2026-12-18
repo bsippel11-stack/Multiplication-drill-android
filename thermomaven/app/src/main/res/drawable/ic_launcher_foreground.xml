@@ -1,9 +1,46 @@
-<!-- A thermometer: round bulb and a stem, white on the orange background. -->
+<!-- Probity's icon: a happy drumstick with a meat-thermometer dial stuck in it.
+     108×108 adaptive-icon canvas; everything sits inside the central 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M54,28 a7,7 0 0,1 7,7 v24.5 a12,12 0 1,1 -14,0 V35 a7,7 0 0,1 7,-7z" />
-    <path android:fillColor="#D9480F"
-        android:pathData="M54,34 a2.5,2.5 0 0,1 2.5,2.5 V63 a6.5,6.5 0 1,1 -5,0 V36.5 a2.5,2.5 0 0,1 2.5,-2.5z" />
+    <!-- The drawing spans about x 25–86, y 17–85: shrink it into the middle so launchers that
+         crop to a circle or squircle never cut off the dial. -->
+    <group android:pivotX="55.5" android:pivotY="51" android:scaleX="0.6" android:scaleY="0.6"
+        android:translateX="-1.5" android:translateY="3">
+
+    <!-- Bone, with its two knobs -->
+    <path android:strokeColor="#FFF4E0" android:strokeWidth="8" android:strokeLineCap="round"
+        android:pathData="M48,62 L35,75" />
+    <path android:fillColor="#FFF4E0" android:pathData="M30,72 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    <path android:fillColor="#FFF4E0" android:pathData="M38,80 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+
+    <!-- The meat -->
+    <path android:fillColor="#B4501A"
+        android:pathData="M42,40 C50,26 74,28 77,46 C80,62 66,72 54,69 C43,66 35,52 42,40 Z" />
+    <!-- Golden-brown top and a shine -->
+    <path android:fillColor="#D9732E"
+        android:pathData="M45,40 C52,30 71,31 74,45 C70,38 56,34 45,40 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55"
+        android:pathData="M50,37 C54,34 59,33 62,34 C58,35 54,37 51,40 Z" />
+
+    <!-- Face -->
+    <path android:fillColor="#3B1A08" android:pathData="M53,51 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0" />
+    <path android:fillColor="#3B1A08" android:pathData="M63,49 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0" />
+    <path android:strokeColor="#3B1A08" android:strokeWidth="2.2" android:strokeLineCap="round"
+        android:pathData="M52,58 Q59,63 66,56" />
+    <!-- Rosy cheeks -->
+    <path android:fillColor="#F08A7A" android:fillAlpha="0.8" android:pathData="M48,56 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0" />
+    <path android:fillColor="#F08A7A" android:fillAlpha="0.8" android:pathData="M70,53 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0" />
+
+    <!-- The probe going in, and its dial -->
+    <path android:strokeColor="#CFD8DC" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M69,35 L62,42" />
+    <path android:fillColor="#FFFFFF" android:strokeColor="#37474F" android:strokeWidth="2.5"
+        android:pathData="M74,29 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0" />
+    <path android:strokeColor="#37474F" android:strokeWidth="1.5" android:strokeLineCap="round"
+        android:pathData="M74,22.5 L74,24.5 M80.5,29 L78.5,29 M67.5,29 L69.5,29" />
+    <path android:strokeColor="#E03131" android:strokeWidth="2.2" android:strokeLineCap="round"
+        android:pathData="M74,29 L78.5,24" />
+    <path android:fillColor="#37474F" android:pathData="M74,29 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
+    </group>
 </vector>

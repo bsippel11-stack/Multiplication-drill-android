@@ -28,7 +28,7 @@ object Diag {
 
     fun log(tag: String, msg: String) {
         val line = "${time.format(Date())} [$tag] ${redact(msg)}"
-        android.util.Log.i("GrillTemps", line)
+        android.util.Log.i("Probity", line)
         synchronized(this) {
             lines.addLast(line)
             while (lines.size > MAX) lines.removeFirst()

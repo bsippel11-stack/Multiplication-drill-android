@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private val geIo = Executors.newSingleThreadExecutor()
     private lateinit var vault: Vault
     private lateinit var lastUsed: LastUsed
+    private lateinit var myFoods: MyFoods
     private val http = OkHttpClient.Builder().pingInterval(0, TimeUnit.SECONDS).build()
 
     private lateinit var status: TextView
@@ -81,11 +82,12 @@ class MainActivity : Activity() {
         actionBar?.hide() // the screen has its own title row
         vault = Vault(this)
         lastUsed = LastUsed(vault.prefs)
+        myFoods = MyFoods(vault.prefs)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(12)) }
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titles.addView(text("Grill Temps", 22f, bold = true))
+        titles.addView(text("Probity", 22f, bold = true))
         status = text("", 12f).apply { alpha = 0.7f; maxLines = 2 }
         titles.addView(status)
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
@@ -295,13 +297,21 @@ class MainActivity : Activity() {
         val dialog = AlertDialog.Builder(this).setTitle("What are you cooking?")
             .setView(ScrollView(this).apply { addView(list) })
             .setNegativeButton("Close", null).create()
-        for (c in Presets.COOKS) {
+        val mine = myFoods.all()
+        for (c in Presets.COOKS + mine) {
+            val isMine = c in mine
             val last = lastUsed.get(c.name)
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
             val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            names.addView(text(c.name, 16f, bold = true))
+            names.addView(text((if (isMine) "★ " else "") + c.name, 16f, bold = true))
             if (c.note.isNotEmpty()) names.addView(text(c.note, 12f).apply { alpha = 0.7f })
             names.setOnClickListener { dialog.dismiss(); applySetup(c, last ?: c.recommended) }
+            if (isMine) names.setOnLongClickListener {
+                AlertDialog.Builder(this).setTitle("Remove ${c.name}?")
+                    .setPositiveButton("Remove") { _, _ -> myFoods.remove(c.name); dialog.dismiss(); pickFood() }
+                    .setNegativeButton("Cancel", null).show()
+                true
+            }
             row.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(Button(this).apply {
                 isAllCaps = false; textSize = 12f
@@ -316,10 +326,99 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(dp(104), -2).apply { leftMargin = dp(4) })
             list.addView(row)
         }
-        list.addView(text("Rec = probes · oven. Tap a name for your last setup (or Rec if none).", 12f).apply {
+        list.addView(Button(this).apply {
+            text = "+  Add a food"; isAllCaps = false; textSize = 16f
+            setOnClickListener { dialog.dismiss(); addFood() }
+        }, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(8) })
+        list.addView(text("Rec = probes · oven. Tap a name for your last setup (or Rec if none)." +
+            (if (mine.isNotEmpty()) " ★ = yours; hold to remove." else ""), 12f).apply {
             alpha = 0.6f; setPadding(0, dp(8), 0, 0)
         })
         dialog.show()
+    }
+
+    /**
+     * Adds a food: type its name, pick a match from the built-in guide (which fills in the
+     * temperatures), adjust anything, save. It joins the food list and is picked straight away.
+     */
+    private fun addFood() {
+        var probeF = 165
+        var mode = Ge.Mode.BAKE
+        var ovenF = 350
+        var note = ""
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
+        val name = input("Food (e.g. duck breast, ribeye, lasagna)", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+        val suggestions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val noteView = text("", 12f).apply { alpha = 0.7f }
+        val probeStep = Stepper(compact = true) { probeF = it }.apply { set(probeF) }
+        val ovenStep = Stepper(compact = true, stepF = 5, stepC = 5, minF = 170, maxF = 550) { ovenF = it }.apply { set(ovenF) }
+        val modes = LinearLayout(this)
+        fun buildModes() {
+            modes.removeAllViews()
+            for (m in Ge.Mode.values()) modes.addView(Button(this).apply {
+                text = short(m); isAllCaps = false; textSize = 13f
+                alpha = if (m == mode) 1f else 0.4f
+                setOnClickListener { mode = m; buildModes() }
+            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        }
+        buildModes()
+
+        fun use(c: Cook) {
+            probeF = c.probeF; mode = c.ovenMode; ovenF = c.ovenF; note = c.note
+            probeStep.set(probeF); ovenStep.set(ovenF); buildModes()
+            noteView.text = if (c.note.isNotEmpty()) "From the guide: ${c.name} · ${c.note}" else "From the guide: ${c.name}"
+        }
+
+        fun showSuggestions(q: String) {
+            suggestions.removeAllViews()
+            val found = FoodGuide.search(q, limit = 4)
+            if (q.trim().length >= 2 && found.isEmpty()) {
+                suggestions.addView(text("Not in the guide: set the temperatures below.", 12f).apply { alpha = 0.7f })
+            }
+            for (c in found) suggestions.addView(Button(this).apply {
+                isAllCaps = false; textSize = 13f; gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                text = "${c.name}  ·  ${fmt(c.probeF)}  ·  ${short(c.ovenMode)} ${fmt(c.ovenF)}"
+                setOnClickListener { use(c) }
+            })
+        }
+        name.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                val q = s.toString()
+                showSuggestions(q)
+                // The best match fills in the temperatures as you type; tap another to change.
+                FoodGuide.search(q, limit = 1).firstOrNull()?.let { use(it) }
+            }
+        })
+
+        form.addView(name)
+        form.addView(suggestions)
+        form.addView(noteView)
+        form.addView(text("Probe target", 12f).apply { alpha = 0.6f; setPadding(0, dp(8), 0, 0) })
+        form.addView(probeStep.view)
+        form.addView(text("Oven", 12f).apply { alpha = 0.6f; setPadding(0, dp(8), 0, 0) })
+        form.addView(modes)
+        form.addView(ovenStep.view)
+
+        val dialog = AlertDialog.Builder(this).setTitle("Add a food")
+            .setView(ScrollView(this).apply { addView(form) })
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null).create()
+        dialog.setOnShowListener {
+            // Check the name before closing.
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val n = name.text.toString().trim().replaceFirstChar { it.uppercase() }
+                if (n.isEmpty()) return@setOnClickListener toast("Give the food a name")
+                val cook = Cook(n, probeF, mode, ovenF, note)
+                myFoods.add(cook)
+                Diag.log("app", "added food: ${cook.name} ${cook.recommended.encode()}")
+                dialog.dismiss()
+                applySetup(cook, cook.recommended)
+            }
+        }
+        dialog.show()
+        name.requestFocus()
     }
 
     private fun short(m: Ge.Mode) = when (m) {
@@ -829,7 +928,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Share") { _, _ ->
                 startActivity(Intent.createChooser(
                     Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_SUBJECT, "Grill Temps diagnostics")
+                        .putExtra(Intent.EXTRA_SUBJECT, "Probity diagnostics")
                         .putExtra(Intent.EXTRA_TEXT, Diag.text()),
                     "Share diagnostics",
                 ))

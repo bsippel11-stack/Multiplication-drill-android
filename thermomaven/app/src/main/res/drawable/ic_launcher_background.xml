@@ -1,0 +1,8 @@
+<!-- Warm orange with a soft glow behind the drumstick. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#F76707" android:pathData="M0,0 H108 V108 H0 Z" />
+    <path android:fillColor="#FF922B" android:pathData="M56,52 m-34,0 a34,34 0 1,0 68,0 a34,34 0 1,0 -68,0" />
+    <path android:fillColor="#FFA94D" android:pathData="M56,52 m-22,0 a22,22 0 1,0 44,0 a22,22 0 1,0 -44,0" />
+</vector>

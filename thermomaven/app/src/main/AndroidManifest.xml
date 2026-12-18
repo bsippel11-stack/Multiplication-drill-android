@@ -7,7 +7,7 @@
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="Grill Temps"
+        android:label="Probity"
         android:theme="@android:style/Theme.DeviceDefault.DayNight">
 
         <activity
