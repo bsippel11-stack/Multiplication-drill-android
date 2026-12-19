@@ -109,7 +109,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun http(timeoutMs: Int = 4000) = UrlHttp(timeoutMs) { url -> wifi()?.openConnection(url) ?: url.openConnection() }
+    /** This receiver can take several seconds to answer, especially when changing a setting. */
+    private fun http(timeoutMs: Int = 10_000, retries: Int = 1) =
+        UrlHttp(timeoutMs, retries) { url -> wifi()?.openConnection(url) ?: url.openConnection() }
 
     private fun localAddress(): Inet4Address? {
         val n = wifi() ?: return null
@@ -346,7 +348,7 @@ class MainActivity : Activity() {
 
         // Sound mode
         page.addView(heading("Sound mode"))
-        val programs = Programs.forMenu(caps.programs).let { list ->
+        val programs = Programs.forMode(mode, caps.programs).let { list ->
             if (p.program != null && p.program !in list) list + p.program!! else list
         }
         page.addView(spinner(programs.map { Programs.label(it) }, programs.indexOf(p.program).coerceAtLeast(0)) { i ->
@@ -405,18 +407,9 @@ class MainActivity : Activity() {
                 save(p.copy(subwoofer = v)); io.execute { runCatching { c.setSubwoofer(v) } }
             }
         }
-        caps.dialogue?.let { r ->
+        caps.dialogue?.takeIf { !caps.perSpeaker }?.let { r ->
             stepper(page, "Voices (dialogue lift)", p.dialogue ?: 0.0, r, ::signed) { v ->
                 save(p.copy(dialogue = v)); io.execute { runCatching { c.setDialogue(v) } }
-            }
-        }
-        caps.tone?.let { r ->
-            page.addView(heading("Tone"))
-            stepper(page, "Bass", p.bass ?: 0.0, r, ::signed) { v ->
-                save(p.copy(bass = v)); io.execute { runCatching { c.setTone(p.bass ?: 0.0, p.treble ?: 0.0) } }
-            }
-            stepper(page, "Treble", p.treble ?: 0.0, r, ::signed) { v ->
-                save(p.copy(treble = v)); io.execute { runCatching { c.setTone(p.bass ?: 0.0, p.treble ?: 0.0) } }
             }
         }
 
@@ -496,7 +489,7 @@ class MainActivity : Activity() {
             val local = localAddress()
             Thread {
                 val list = try {
-                    Discovery(http(2500), { s -> network?.bindSocket(s) }, http(800))
+                    Discovery(http(4000), { s -> network?.bindSocket(s) }, http(800, 0))
                         .find(local) { msg -> main.post { status.text = msg } }
                 } catch (e: Exception) {
                     emptyList()

@@ -23,6 +23,8 @@ class FakeReceiver(
     val descListsLevels: Boolean = true,
     /** Paths that answer a GET with levels but refuse changes. */
     val readOnlyLevelPaths: List<List<String>> = emptyList(),
+    /** Refuses one-channel level changes and only takes all channels in one request. */
+    val levelsAllAtOnceOnly: Boolean = false,
 ) : AutoCloseable {
     var power = false
     var volume = 80          // MusicCast units, 0.5 dB each from -80.5 dB
@@ -190,6 +192,14 @@ class FakeReceiver(
         }
         // PUT
         when {
+            levelPath != null && path == levelPath -> {
+                // Several channels in one request.
+                for (ch in Ync.children(el)) {
+                    if (ch.tagName !in levels) return rsp("PUT", 4)
+                    levels[ch.tagName] = Ync.levelOf(ch) ?: return rsp("PUT", 4)
+                }
+            }
+            levelsAllAtOnceOnly && levelPath != null && path.take(levelPath.size) == levelPath -> return rsp("PUT", 3)
             levelPath != null && path.size == levelPath.size + 1 && path.take(levelPath.size) == levelPath &&
                 path.last() in levels -> {
                 val v = Ync.levelOf(el) ?: return rsp("PUT", 4)

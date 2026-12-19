@@ -60,7 +60,8 @@ class Controller(http: Http, val caps: Capabilities, private val sleep: (Long) -
 
     fun setLevel(channel: String, db: Double) {
         val path = caps.levelPath ?: return
-        ync.setLevel(path, channel, caps.levelRange.clamp(db))
+        if (caps.levelWriteAll) ync.setLevels(path, readLevels() + (channel to caps.levelRange.clamp(db)))
+        else ync.setLevel(path, channel, caps.levelRange.clamp(db))
     }
 
     fun setSubwoofer(v: Double) {
@@ -113,11 +114,16 @@ class Controller(http: Http, val caps: Capabilities, private val sleep: (Long) -
         if (caps.perSpeaker && p.levels.isNotEmpty()) {
             step("set speaker levels") {
                 val now = readLevels()
-                for (ch in caps.channels) {
-                    val want = p.levels[ch] ?: continue
+                val changed = caps.channels.filter { ch ->
+                    val want = p.levels[ch] ?: return@filter false
                     val have = now[ch]
-                    if (have == null || abs(have - want) > 0.01) setLevel(ch, want)
+                    have == null || abs(have - want) > 0.01
                 }
+                if (caps.levelWriteAll) {
+                    if (changed.isNotEmpty()) {
+                        ync.setLevels(caps.levelPath!!, now + changed.associateWith { caps.levelRange.clamp(p.levels.getValue(it)) })
+                    }
+                } else changed.forEach { setLevel(it, p.levels.getValue(it)) }
             }
         }
         p.subwoofer?.let { step("set subwoofer") { setSubwoofer(it) } }

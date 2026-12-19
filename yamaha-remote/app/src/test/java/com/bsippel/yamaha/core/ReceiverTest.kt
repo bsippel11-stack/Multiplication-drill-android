@@ -48,7 +48,7 @@ class ReceiverTest {
         val music = Prober.defaultProfiles(caps).getValue(Mode.MUSIC)
             .let { it.copy(input = "bluetooth", levels = it.levels + ("Subwoofer_1" to 2.5), bass = 3.0) }
         val movie = Prober.defaultProfiles(caps).getValue(Mode.MOVIE)
-            .let { it.copy(levels = it.levels + ("Center" to 4.0) + ("Sur_L" to -2.0), dialogue = 2.0) }
+            .let { it.copy(levels = it.levels + ("Center" to 4.0) + ("Sur_L" to -2.0), dialogue = 2.0, bass = 0.0) }
 
         r.requests.clear()
         assertEquals(emptyList<String>(), c.apply(music))
@@ -125,9 +125,34 @@ class ReceiverTest {
     ).use { r ->
         val caps = setup(r)
         assertEquals(listOf("System", "Speaker_Preout", "Lvl"), caps.levelPath)
-        assertTrue(caps.checks.any { !it.ok && it.text.contains("read but not changed") })
+        assertTrue(caps.checks.any { !it.ok && it.text.startsWith("Changing all speakers in one request at System,Speaker_Preout,Pattern_1,Lvl:") })
         controller(caps).setLevel("Center", 1.0)
         assertEquals(1.0, r.levels.getValue("Center"), 0.0)
+    }
+
+    @Test
+    fun receiverThatOnlyTakesAllLevelsAtOnce_stillGetsPerSpeakerControl() = FakeReceiver(levelsAllAtOnceOnly = true).use { r ->
+        val caps = setup(r)
+        assertTrue(caps.perSpeaker)
+        assertTrue(caps.levelWriteAll)
+        assertTrue(caps.checks.any { it.ok && it.text.contains("all speakers in one request") })
+        val c = controller(caps)
+        c.setLevel("Center", 3.0)
+        assertEquals(3.0, r.levels.getValue("Center"), 0.0)
+        assertEquals("others untouched", 0.5, r.levels.getValue("Front_R"), 0.0)
+
+        val surround = Prober.defaultProfiles(caps).getValue(Mode.MOVIE).let { it.copy(levels = it.levels + ("Sur_L" to -4.0)) }
+        assertEquals(emptyList<String>(), c.apply(surround))
+        assertEquals(-4.0, r.levels.getValue("Sur_L"), 0.0)
+        assertEquals("back to the profile's center", -1.5, r.levels.getValue("Center"), 0.0)
+    }
+
+    @Test
+    fun buttonsLeaveToneAlone() = FakeReceiver().use { r ->
+        val caps = setup(r)
+        val p = Prober.defaultProfiles(caps).getValue(Mode.MUSIC)
+        assertNull(p.bass); assertNull(p.treble)
+        assertNull("dialogue is only a fallback for missing speaker levels", p.dialogue)
     }
 
     @Test

@@ -51,6 +51,11 @@ class Ync(private val http: Http, private val host: String) {
         put(path + channel, levelXml(db))
     }
 
+    /** All the levels in one request, for receivers that won't take one channel at a time. */
+    fun setLevels(path: List<String>, levels: Map<String, Double>) {
+        put(path, levels.entries.joinToString("") { (ch, db) -> "<$ch>${levelXml(db)}</$ch>" })
+    }
+
     // ------------------------------------------------------------------ main zone
 
     fun basicStatus(): Status {

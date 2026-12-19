@@ -19,12 +19,27 @@ class HttpStatusException(val code: Int, url: String) : IOException("HTTP $code 
  */
 class UrlHttp(
     private val timeoutMs: Int = 4000,
+    /** Extra tries after a timeout or dropped connection (not after an HTTP error). */
+    private val retries: Int = 0,
     private val open: (URL) -> URLConnection = { it.openConnection() },
 ) : Http {
 
-    override fun get(url: String): String = request(url, null, null)
+    override fun get(url: String): String = retrying { request(url, null, null) }
 
-    override fun post(url: String, body: String, contentType: String): String = request(url, body, contentType)
+    override fun post(url: String, body: String, contentType: String): String = retrying { request(url, body, contentType) }
+
+    private fun retrying(block: () -> String): String {
+        var tries = 0
+        while (true) {
+            try {
+                return block()
+            } catch (e: HttpStatusException) {
+                throw e
+            } catch (e: IOException) {
+                if (tries++ >= retries) throw e
+            }
+        }
+    }
 
     private fun request(url: String, body: String?, contentType: String?): String {
         val conn = open(URL(url)) as HttpURLConnection

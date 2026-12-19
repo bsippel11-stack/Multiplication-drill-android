@@ -58,6 +58,18 @@ class ParsingTest {
     }
 
     @Test
+    fun eachButtonOffersOnlyItsOwnSoundModes() {
+        // The RX-V681's list, from its scan.
+        val rxv681 = listOf("munich", "vienna", "chamber", "cellar_club", "roxy_theatre", "bottom_line", "sports",
+            "action_game", "roleplaying_game", "music_video", "standard", "spectacle", "sci-fi", "adventure", "drama",
+            "mono_movie", "2ch_stereo", "7ch_stereo", "surr_decoder", "straight")
+        assertEquals(listOf("2ch_stereo", "7ch_stereo", "straight", "munich", "vienna", "chamber", "cellar_club",
+            "roxy_theatre", "bottom_line", "music_video"), Programs.forMode(Mode.MUSIC, rxv681))
+        assertEquals(listOf("surr_decoder", "straight", "standard", "spectacle", "sci-fi", "adventure", "drama",
+            "mono_movie", "sports"), Programs.forMode(Mode.MOVIE, rxv681))
+    }
+
+    @Test
     fun dbFormatting() {
         assertEquals("+1.5 dB", formatDb(1.5))
         assertEquals("0 dB", formatDb(0.0))

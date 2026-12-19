@@ -67,6 +67,7 @@ class Prober(private val http: Http, private val host: String, private val progr
         // ---- Speaker levels (XML API)
         var levelPath: List<String>? = null
         var levels: Map<String, Double> = emptyMap()
+        var writeAll = false
         if (yncStatus != null) {
             val fromDesc = desc?.let { Ync.levelPathsIn(it) } ?: emptyList()
             if (desc != null) {
@@ -84,12 +85,25 @@ class Prober(private val http: Http, private val host: String, private val progr
                 if (found.size < 2) {
                     check(false, "Speaker levels at $name: only ${found.size} channel(s)"); continue
                 }
-                // Prove it can be changed, by writing one level back as it is.
+                check(true, "Speaker levels read at $name: " +
+                    found.entries.joinToString { "${Channels.label(it.key)} ${formatDb(it.value)}" })
+                // Prove it can be changed, by writing the levels back as they are: one channel,
+                // then (if refused) all of them in one request.
                 val (ch, v) = found.entries.first()
-                try {
-                    ync.setLevel(path, ch, v)
+                val single = try {
+                    ync.setLevel(path, ch, v); null
                 } catch (e: Exception) {
-                    check(false, "Speaker levels at $name can be read but not changed: ${reason(e)}"); continue
+                    reason(e)
+                }
+                if (single != null) {
+                    check(false, "Changing one speaker at a time at $name: $single")
+                    try {
+                        ync.setLevels(path, found)
+                        writeAll = true
+                        check(true, "Changing all speakers in one request at $name works")
+                    } catch (e: Exception) {
+                        check(false, "Changing all speakers in one request at $name: ${reason(e)}"); continue
+                    }
                 }
                 check(true, "Speaker levels can be read and changed at $name " +
                     "(${found.keys.joinToString { Channels.label(it) }})")
@@ -134,6 +148,7 @@ class Prober(private val http: Http, private val host: String, private val progr
             volume = volume,
             levelPath = levelPath,
             channels = levels.keys.sortedBy { Channels.order(it) },
+            levelWriteAll = writeAll,
             levelRange = Capabilities.DEFAULT_LEVEL_RANGE,
             calibrated = levels,
             subwoofer = subwoofer,
@@ -162,9 +177,8 @@ class Prober(private val http: Http, private val host: String, private val progr
                 levels = c.calibrated,
                 // With per-speaker levels the subwoofer is one of the channels; one control is enough.
                 subwoofer = c.subwoofer?.takeIf { !c.perSpeaker }?.let { 0.0.coerceIn(it.min, it.max) },
-                dialogue = c.dialogue?.let { 0.0.coerceIn(it.min, it.max) },
-                bass = c.tone?.let { 0.0 },
-                treble = c.tone?.let { 0.0 },
+                dialogue = c.dialogue?.takeIf { !c.perSpeaker }?.let { 0.0.coerceIn(it.min, it.max) },
+                // Tone is left as the receiver has it: the buttons are about speaker levels.
             )
             return mapOf(
                 Mode.MUSIC to base.copy(program = Programs.defaultMusic(c.programs)),

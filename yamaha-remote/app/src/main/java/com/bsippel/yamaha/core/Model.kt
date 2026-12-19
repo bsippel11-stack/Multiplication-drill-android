@@ -119,6 +119,15 @@ object Programs {
 
     fun defaultMovie(supported: List<String>) = moviePicks.firstOrNull { it in supported } ?: supported.firstOrNull()
 
+    private val forStereo = listOf("2ch_stereo", "all_ch_stereo", "9ch_stereo", "7ch_stereo", "5ch_stereo", "straight",
+        "munich", "vienna", "chamber", "cellar_club", "roxy_theatre", "bottom_line", "music_video")
+    private val forSurround = listOf("surr_decoder", "straight", "standard", "spectacle", "sci-fi", "adventure",
+        "drama", "mono_movie", "sports")
+
+    /** The sound modes that fit a button, in a sensible order: music ones for Stereo, movie ones for Surround. */
+    fun forMode(mode: Mode, supported: List<String>): List<String> =
+        forMenu((if (mode == Mode.MUSIC) forStereo else forSurround).filter { it in supported })
+
     /** Every stereo flavour reads the same to a person, so show only one "all speakers" entry. */
     fun forMenu(supported: List<String>): List<String> {
         val big = bigRoomStereo(supported)
@@ -172,6 +181,8 @@ data class Capabilities(
     /** XML path to the per-speaker levels, e.g. [System, Speaker_Preout, Pattern_1, Lvl], or null. */
     val levelPath: List<String>?,
     val channels: List<String>,
+    /** The receiver only takes all speaker levels in one request. */
+    val levelWriteAll: Boolean = false,
     val levelRange: Range,
     /** The levels found at setup (the receiver's own calibration), for "reset". */
     val calibrated: Map<String, Double>,
@@ -191,6 +202,7 @@ data class Capabilities(
         put("inputs", JSONArray(inputs))
         volume?.let { put("volume", it.toJson()) }
         levelPath?.let { put("levelPath", JSONArray(it)) }
+        put("levelWriteAll", levelWriteAll)
         put("channels", JSONArray(channels))
         put("levelRange", levelRange.toJson())
         put("calibrated", JSONObject().apply { calibrated.forEach { (k, v) -> put(k, v) } })
@@ -216,6 +228,7 @@ data class Capabilities(
                 volume = Range.fromJson(o.optJSONObject("volume")),
                 levelPath = o.optJSONArray("levelPath")?.let { strings(it) },
                 channels = strings(o.optJSONArray("channels")),
+                levelWriteAll = o.optBoolean("levelWriteAll"),
                 levelRange = Range.fromJson(o.optJSONObject("levelRange")) ?: DEFAULT_LEVEL_RANGE,
                 calibrated = cal?.keys()?.asSequence()?.associateWith { cal.getDouble(it) } ?: emptyMap(),
                 subwoofer = Range.fromJson(o.optJSONObject("subwoofer")),

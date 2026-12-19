@@ -109,7 +109,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun http(timeout: Int) = UrlHttp(timeout) { url -> wifi()?.openConnection(url) ?: url.openConnection() }
+    /** The RX-V681 can take several seconds to answer, so wait and retry once. */
+    private fun http(timeout: Int, retries: Int = 1) =
+        UrlHttp(timeout, retries) { url -> wifi()?.openConnection(url) ?: url.openConnection() }
 
     private fun find() {
         if (busy) return
@@ -124,7 +126,7 @@ class MainActivity : Activity() {
             .createMulticastLock("scan").apply { setReferenceCounted(false); acquire() }
         Thread {
             val list = try {
-                Discovery(http(2500), { s -> network?.bindSocket(s) }, http(800))
+                Discovery(http(4000), { s -> network?.bindSocket(s) }, http(800, 0))
                     .find(local) { msg -> main.post { status.text = msg } }
             } catch (e: Exception) {
                 emptyList()
@@ -155,7 +157,7 @@ class MainActivity : Activity() {
         actions.visibility = View.VISIBLE
         shareButton.text = "Share what's found so far"
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val http = http(2500)
+        val http = http(10_000)
         var lastStep = ""
         val sc = Scanner(http, f.host) { step, percent ->
             main.post {
