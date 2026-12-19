@@ -36,6 +36,9 @@ class ParsingTest {
         assertEquals("Subwoofer", Channels.label("Subwoofer_1"))
         assertEquals("Surround Back Left", Channels.label("Sur_Back_L"))
         assertEquals("Mystery Thing", Channels.label("Mystery_Thing"))
+        assertEquals(listOf("Sur_Back_L", "Sur_Back_R", "Front_Presence_L", "Front_Presence_R"),
+            listOf("Front_L", "Center", "Sur_L", "Sur_Back_L", "Sur_Back_R", "Front_Presence_L", "Front_Presence_R", "Subwoofer_1")
+                .filter { Channels.isExtra(it) })
         val sorted = listOf("Subwoofer_1", "Sur_L", "Center", "Front_R", "Front_L").sortedBy { Channels.order(it) }
         assertEquals(listOf("Front_L", "Front_R", "Center", "Sur_L", "Subwoofer_1"), sorted)
     }

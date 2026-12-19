@@ -201,17 +201,19 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER
         isClickable = true
         addView(TextView(context).apply {
+            gravity = Gravity.CENTER
             text = (if (mode == Mode.MUSIC) "♫  " else "🎬  ") + mode.title
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
             setTypeface(typeface, Typeface.BOLD)
-        })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(TextView(context).apply {
+            gravity = Gravity.CENTER
             tag = "sub"
             text = mode.subtitle
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-        })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setOnClickListener { switchTo(mode) }
     }
 
@@ -386,7 +388,7 @@ class MainActivity : Activity() {
                     "so the others make no difference here."))
             }
             val rows = mutableMapOf<String, (Double) -> Unit>()
-            for (ch in caps.channels) {
+            for (ch in caps.channels.filterNot { Channels.isExtra(it) }) {
                 val value = p.levels[ch] ?: caps.calibrated[ch] ?: 0.0
                 rows[ch] = stepper(page, Channels.label(ch), value, caps.levelRange, ::formatDb) { v ->
                     save(p.copy(levels = p.levels + (ch to v)))

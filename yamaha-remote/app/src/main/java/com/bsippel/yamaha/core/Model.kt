@@ -62,6 +62,12 @@ object Channels {
     }
 
     fun isSubwoofer(tag: String) = order(tag) in 10..11
+
+    /**
+     * Surround back and front presence: hidden from the Adjust screen (a 5.1 setup doesn't use
+     * them). Their levels are still kept as the receiver has them.
+     */
+    fun isExtra(tag: String) = order(tag) in 5..9
 }
 
 /** Sound programs, by their MusicCast id, with the XML API's name and a plain-English label. */
