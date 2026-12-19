@@ -20,6 +20,8 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.view.WindowManager
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -40,6 +42,9 @@ class MainActivity : Activity() {
     private lateinit var ip: EditText
     private lateinit var log: TextView
     private lateinit var actions: LinearLayout
+    private lateinit var bar: ProgressBar
+    private lateinit var shareButton: Button
+    private var scanner: Scanner? = null
     private var report: String? = null
     private var busy = false
 
@@ -76,12 +81,18 @@ class MainActivity : Activity() {
             }
         })
 
+        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; visibility = View.GONE
+        }
+        page.addView(bar, LinearLayout.LayoutParams(-1, dp(24)).apply { topMargin = dp(16) })
+
         actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
-        actions.addView(big("Share report") { share() }, LinearLayout.LayoutParams(0, dp(56), 1f))
+        shareButton = big("Share report") { share() }
+        actions.addView(shareButton, LinearLayout.LayoutParams(0, dp(56), 1f))
         actions.addView(Button(this).apply {
             text = "Copy"; isAllCaps = false; setOnClickListener { copy() }
         }, LinearLayout.LayoutParams(-2, dp(56)).apply { marginStart = dp(8) })
-        page.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        page.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
         log = TextView(this).apply {
             typeface = Typeface.MONOSPACE; setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -134,45 +145,74 @@ class MainActivity : Activity() {
     private fun scan(f: Found) {
         if (busy) return
         busy = true
-        actions.visibility = View.GONE
+        report = null
         log.text = ""
-        status.text = "Scanning ${f.name}… this takes about a minute."
-        val http = http(4000)
+        found.removeAllViews()
+        status.text = "Scanning ${f.name}…"
+        bar.progress = 0
+        bar.visibility = View.VISIBLE
+        // Sharing works part-way too, in case a step gets stuck.
+        actions.visibility = View.VISIBLE
+        shareButton.text = "Share what's found so far"
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val http = http(2500)
+        var lastStep = ""
+        val sc = Scanner(http, f.host) { step, percent ->
+            main.post {
+                bar.progress = percent
+                status.text = "$percent%  ·  $step"
+                // Log each section once, not every setting it reads.
+                val section = step.substringBefore(":")
+                if (section != lastStep) { lastStep = section; log.append("… $step\n") }
+            }
+        }
+        scanner = sc
         Thread {
             val text = try {
-                Scanner(http, f.host) { step ->
-                    main.post { log.append("… $step\n") }
-                }.run()
-            } catch (e: Exception) {
-                "Scan stopped: $e"
+                sc.run()
+            } catch (e: Throwable) {
+                sc.snapshot() + "\n\nScan stopped: $e"
             }
             main.post {
                 busy = false
                 report = text
-                status.text = "Done. Tap Share report and send it to Claude."
+                bar.progress = 100
+                status.text = "100%  ·  Done. Tap Share report and send it to Claude."
+                shareButton.text = "Share report"
                 log.text = text.take(60_000)
-                actions.visibility = View.VISIBLE
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }.start()
     }
 
+    /** The finished report, or what the running scan has so far. */
+    private fun current(): String? = report ?: scanner?.snapshot()
+
     private fun share() {
-        val text = report ?: return
-        val dir = File(cacheDir, "reports").apply { mkdirs() }
-        val file = File(dir, "yamaha-scan.txt").apply { writeText(text) }
-        val uri = FileProvider.getUriForFile(this, "com.bsippel.yamahascan.files", file)
+        val text = current() ?: return
         val summary = text.substringBefore("\n====").take(20_000)
-        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+        val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "Yamaha Scan report")
-            putExtra(Intent.EXTRA_TEXT, summary + "\n\n(The full report is in the attached file.)")
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, "Share report"))
+        }
+        try {
+            val dir = File(cacheDir, "reports").apply { mkdirs() }
+            val file = File(dir, "yamaha-scan.txt").apply { writeText(text) }
+            val uri = FileProvider.getUriForFile(this, "com.bsippel.yamahascan.files", file)
+            send.putExtra(Intent.EXTRA_TEXT, summary + "\n\n(The full report is in the attached file.)")
+            send.putExtra(Intent.EXTRA_STREAM, uri)
+            // Grants the receiving app access to the file (EXTRA_STREAM alone isn't always enough).
+            send.clipData = ClipData.newRawUri("report", uri)
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: Exception) {
+            // No file: share as much text as a message can carry.
+            send.putExtra(Intent.EXTRA_TEXT, text.take(90_000))
+        }
+        startActivity(Intent.createChooser(send, "Share report"))
     }
 
     private fun copy() {
-        val text = report ?: return
+        val text = current() ?: return
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Yamaha Scan", text))
         Toast.makeText(this, "Copied the whole report", Toast.LENGTH_SHORT).show()
     }

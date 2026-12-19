@@ -18,10 +18,26 @@ class ScannerTest {
         assertTrue(summary, summary.contains("XML API commands: yes"))
         assertTrue(summary, summary.contains("PER-SPEAKER LEVELS: YES, changeable at System,Speaker_Preout,Pattern_1,Lvl"))
         assertTrue(summary, summary.contains("speakers / levels"))
+        assertTrue(report, report.contains("desc.xml as the receiver sent it"))
+        assertTrue(report, report.startsWith("Yamaha Scan report") && report.contains("Finished after"))
         assertTrue(report, report.contains("System,Speaker_Preout,Pattern_1,Lvl = Front_L/Val=0"))
         // Read-only: nothing changed except levels written back as they were.
         assertEquals(0.5, r.levels.getValue("Front_R"), 0.0)
         assertTrue(r.requests.none { it.contains("setPower") || it.contains("setSoundProgram") })
+    }
+
+    @Test
+    fun progressGoesUpToOneHundred() = FakeReceiver().use { r ->
+        val seen = mutableListOf<Int>()
+        Scanner(UrlHttp(2000), r.host, ynca = false) { _, p -> seen += p }.run()
+        assertEquals(100, seen.last())
+        assertEquals(seen.sorted(), seen)
+    }
+
+    @Test
+    fun slowValueReadingStopsAtItsTimeLimit() = FakeReceiver().use { r ->
+        val report = Scanner(UrlHttp(2000), r.host, ynca = false, xmlValuesBudgetMs = 0).run()
+        assertTrue(report, report.contains("paths not read"))
     }
 
     @Test

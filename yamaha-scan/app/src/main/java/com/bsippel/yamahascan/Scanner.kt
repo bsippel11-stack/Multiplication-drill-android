@@ -21,40 +21,73 @@ class Scanner(
     /** The receiver's UPnP description address, when the search found one. */
     private val upnpLocation: String? = null,
     private val ynca: Boolean = true,
-    private val progress: (String) -> Unit = {},
+    /** Longest the slow steps may take, in ms: reading every XML value, and YNCA. */
+    private val xmlValuesBudgetMs: Long = 120_000,
+    private val yncaBudgetMs: Long = 30_000,
+    /** Step name and percent done (0–100). */
+    private val progress: (String, Int) -> Unit = { _, _ -> },
 ) {
     private val out = StringBuilder()
-    private val summary = mutableListOf<String>()
+    private val summary: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+    private var started = 0L
+    private var rawDesc: String? = null
+    @Volatile var finished = false
+        private set
 
-    private fun h(title: String) {
-        progress(title)
-        out.append("\n==================== $title ====================\n")
+    private fun h(title: String, percent: Int) {
+        progress(title, percent)
+        line("\n==================== $title ====================")
     }
 
-    private fun line(s: String) {
-        out.append(s).append('\n')
-    }
+    private fun line(s: String) = synchronized(out) { out.append(s).append('\n') }
 
-    fun run(): String {
-        val started = System.currentTimeMillis()
-        musicCast()
-        xmlApi()
-        speakerLevels()
-        yncaPort()
-        upnp()
-        webPage()
+    /** The report so far: safe to call from another thread while the scan runs. */
+    fun snapshot(): String {
         val head = StringBuilder()
         head.append("Yamaha Scan report for $host\n")
-        head.append("Took ${(System.currentTimeMillis() - started) / 1000} s\n\n")
+        head.append(if (finished) "Finished" else "NOT FINISHED (shared part-way)")
+        head.append(" after ${(System.currentTimeMillis() - started) / 1000} s\n\n")
         head.append("SUMMARY\n")
-        summary.forEach { head.append("• ").append(it).append('\n') }
-        return head.toString() + out.toString()
+        synchronized(out) {
+            summary.forEach { head.append("• ").append(it).append('\n') }
+            return head.toString() + out.toString()
+        }
+    }
+
+
+    /** Runs each step; a step that fails is noted and the scan goes on. */
+    fun run(): String {
+        started = System.currentTimeMillis()
+        val steps = listOf<Pair<String, () -> Unit>>(
+            "MusicCast" to ::musicCast,
+            "XML command list" to ::xmlCommands,
+            "speaker levels" to ::speakerLevels,
+            "UPnP" to ::upnp,
+            "web page" to ::webPage,
+            "YNCA" to ::yncaPort,
+            "XML current values" to ::xmlValues,
+        )
+        for ((name, step) in steps) {
+            try {
+                step()
+            } catch (e: Throwable) {
+                line("$name step stopped: $e")
+                summary += "$name: step stopped ($e)"
+            }
+        }
+        rawDesc?.let {
+            h("desc.xml as the receiver sent it", 99)
+            line(it)
+        }
+        finished = true
+        progress("Done", 100)
+        return snapshot()
     }
 
     // ------------------------------------------------------------------ MusicCast (YXC)
 
     private fun musicCast() {
-        h("MusicCast API (/YamahaExtendedControl/v1)")
+        h("MusicCast API (/YamahaExtendedControl/v1)", 2)
         val base = "http://$host/YamahaExtendedControl/v1/"
         fun get(path: String): JSONObject? = try {
             JSONObject(http.get(base + path))
@@ -108,8 +141,11 @@ class Scanner(
 
     // ------------------------------------------------------------------ XML API (YNC)
 
-    private fun xmlApi() {
-        h("XML API (/YamahaRemoteControl)")
+    private var commands: List<DescXml.Command> = emptyList()
+    private var xmlWorks = false
+
+    private fun xmlCommands() {
+        h("XML API (/YamahaRemoteControl): command list", 15)
         val ync = Ync(http, host)
         val desc = try {
             ync.description()
@@ -118,20 +154,20 @@ class Scanner(
             summary += "XML API description (desc.xml): not available (${Prober.reason(e)})"
             null
         }
-        val basic = try {
+        xmlWorks = try {
             ync.get(listOf("Main_Zone", "Basic_Status")); true
         } catch (e: Exception) {
             line("Main_Zone,Basic_Status -> ${Prober.reason(e)}"); false
         }
-        summary += "XML API commands: " + if (basic) "yes" else "no"
+        summary += "XML API commands: " + if (xmlWorks) "yes" else "no"
         if (desc == null) return
+        rawDesc = desc
 
         line("desc.xml: ${desc.length} characters, unit ${Regex("Unit_Name=\"([^\"]+)\"").find(desc)?.groupValues?.get(1)}")
-        val commands = runCatching { DescXml.parse(desc) }.getOrElse {
+        commands = runCatching { DescXml.parse(desc) }.getOrElse {
             line("couldn't read desc.xml as XML: ${it.message}"); emptyList()
         }
-        val settable = commands.filter { it.put }
-        summary += "XML API lists ${commands.size} commands, ${settable.size} of them changeable"
+        summary += "XML API lists ${commands.size} commands, ${commands.count { it.put }} of them changeable"
 
         line("\nEvery command desc.xml lists (GET = readable, PUT = changeable):")
         for (c in commands) {
@@ -140,16 +176,40 @@ class Scanner(
                 (if (c.params.isNotEmpty()) "  values=${c.params.joinToString(" ; ").take(300)}" else ""))
         }
 
-        if (!basic) return
-        // Read every path once (and each command's parent, which often answers for its children).
+        val interesting = commands.filter { c -> c.path.any { KEYWORDS.containsMatchIn(it) } }
+        summary += if (interesting.isNotEmpty())
+            "XML API mentions speakers / levels / test tone / YPAO at: " +
+                interesting.map { it.path.joinToString(",") }.distinct().take(25).joinToString(" | ")
+        else "XML API commands mention no speaker, level, test tone or YPAO"
+        // Menu names and titles too, in case the commands are named differently.
+        val names = Regex("(?:YNC_Tag|Title_1)=\"([^\"]+)\"").findAll(desc).map { it.groupValues[1] }
+            .filter { KEYWORDS.containsMatchIn(it) }.distinct().toList()
+        if (names.isNotEmpty()) summary += "desc.xml menu names about speakers / levels: ${names.take(30).joinToString(", ")}"
+        val menuNav = commands.filter { c -> c.path.any { it.contains("Cursor") || it.contains("Menu_Control") } }
+        summary += "Remote-style menu buttons over XML: " +
+            if (menuNav.isEmpty()) "not listed" else menuNav.joinToString(" | ") { it.path.joinToString(",") + " " + it.params.joinToString("/") }.take(400)
+    }
+
+    /** Reads the current value of every command; last, as it's slow. */
+    private fun xmlValues() {
+        h("XML API: current values", 60)
+        if (!xmlWorks || commands.isEmpty()) { line("skipped"); return }
+        val ync = Ync(http, host)
+        // Each path once, plus each command's parent, which often answers for its children.
         val paths = LinkedHashSet<List<String>>()
         for (c in commands) {
             if (c.path.size > 2) paths += c.path.dropLast(1)
             paths += c.path
         }
-        line("\nCurrent values (GET of each path):")
+        val list = paths.take(600)
+        val deadline = System.currentTimeMillis() + xmlValuesBudgetMs
         var ok = 0
-        for (p in paths.take(600)) {
+        for ((i, p) in list.withIndex()) {
+            if (System.currentTimeMillis() > deadline) {
+                line("(stopped after ${xmlValuesBudgetMs / 1000} s: ${list.size - i} paths not read)")
+                break
+            }
+            progress("XML API: reading setting ${i + 1} of ${list.size}", 60 + 38 * i / list.size)
             try {
                 val el = ync.get(p)
                 ok++
@@ -158,19 +218,14 @@ class Scanner(
                 line("  ${p.joinToString(",")} -> ${Prober.reason(e)}")
             }
         }
-        line("($ok of ${paths.size.coerceAtMost(600)} paths answered)")
-
-        val interesting = commands.filter { c -> c.path.any { KEYWORDS.containsMatchIn(it) } }
-        if (interesting.isNotEmpty()) {
-            summary += "XML API mentions speakers / levels / test tone / YPAO at: " +
-                interesting.map { it.path.joinToString(",") }.distinct().take(25).joinToString(" | ")
-        } else summary += "XML API mentions no speaker, level, test tone or YPAO commands"
+        line("($ok of ${list.size} paths answered)")
+        summary += "XML API current values: $ok of ${list.size} paths answered"
     }
 
     // ------------------------------------------------------------------ the app's own check
 
     private fun speakerLevels() {
-        h("Speaker levels (the check Stereo Remote runs)")
+        h("Speaker levels (the check Stereo Remote runs)", 30)
         val (caps, checks) = Prober(http, host).run()
         checks.forEach { line((if (it.ok) "OK  " else "--  ") + it.text) }
         summary += if (caps?.perSpeaker == true)
@@ -181,7 +236,7 @@ class Scanner(
     // ------------------------------------------------------------------ YNCA (TCP 50000)
 
     private fun yncaPort() {
-        h("YNCA (text commands on TCP port 50000)")
+        h("YNCA (text commands on TCP port 50000)", 45)
         if (!ynca) { line("skipped"); return }
         val s = Socket()
         try {
@@ -197,12 +252,20 @@ class Scanner(
             val input = sock.getInputStream()
             val output = sock.getOutputStream()
             val answered = mutableListOf<String>()
-            for (q in YNCA_QUERIES) {
+            val deadline = System.currentTimeMillis() + yncaBudgetMs
+            for ((i, q) in YNCA_QUERIES.withIndex()) {
+                if (System.currentTimeMillis() > deadline) {
+                    line("(stopped after ${yncaBudgetMs / 1000} s)")
+                    break
+                }
+                progress("YNCA: question ${i + 1} of ${YNCA_QUERIES.size}", 45 + 14 * i / YNCA_QUERIES.size)
                 output.write("$q\r\n".toByteArray()); output.flush()
                 val reply = StringBuilder()
                 val buf = ByteArray(4096)
+                // Stop after 1.5 s even if it keeps talking (it also sends status updates).
+                val until = System.currentTimeMillis() + 1500
                 try {
-                    while (true) {
+                    while (System.currentTimeMillis() < until) {
                         val n = input.read(buf)
                         if (n < 0) break
                         reply.append(String(buf, 0, n, Charsets.US_ASCII))
@@ -224,7 +287,7 @@ class Scanner(
     // ------------------------------------------------------------------ UPnP
 
     private fun upnp() {
-        h("UPnP / DLNA")
+        h("UPnP / DLNA", 38)
         val locations = listOfNotNull(upnpLocation) + UPNP_GUESSES.map { "http://${host.substringBefore(':')}$it" }
         var desc: String? = null
         var where: String? = null
@@ -282,7 +345,7 @@ class Scanner(
     // ------------------------------------------------------------------ web page
 
     private fun webPage() {
-        h("The receiver's own web page")
+        h("The receiver's own web page", 42)
         val root = "http://$host/"
         val page = try {
             http.get(root)

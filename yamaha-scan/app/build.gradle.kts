@@ -11,8 +11,8 @@ android {
         applicationId = "com.bsippel.yamahascan"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
     // Shares the receiver code (and its fake receiver for tests) with Stereo Remote.
     sourceSets {
