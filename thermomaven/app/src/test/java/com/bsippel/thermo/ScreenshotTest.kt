@@ -29,7 +29,11 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w360dp-h740dp-xhdpi")
     fun smallPhone() = shoot("phone-small")
 
-    private fun shoot(name: String) {
+    /** Grilling with one probe: probe 2 and the oven switched off. */
+    @Test @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun grillOneProbe() = shoot("grill-one-probe", use = booleanArrayOf(true, false, false))
+
+    private fun shoot(name: String, use: BooleanArray? = null) {
         // Pretend both accounts are signed in (only presence is checked to choose the screen).
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("grill", Context.MODE_PRIVATE)
         prefs.edit().putString("tm.email", "a@b.c").putString("s.tm.pw", "x").putString("s.ge.refresh", "x").commit()
@@ -49,6 +53,14 @@ class ScreenshotTest {
         call("onDevices", listOf(Device("d1", "WT07", "G2", true, 80, probes)))
         call("onOven", OvenState("Range", online = true, remoteEnabled = true, stateHex = "05", modeCode = 1, targetF = 400, displayF = 385))
         call("applySetup", Presets.COOKS.first(), Presets.COOKS.first().recommended)
+        if (use != null) {
+            val field = MainActivity::class.java.getDeclaredField("use").apply { isAccessible = true }
+            use.copyInto(field.get(a) as BooleanArray)
+            call("renderProbeArea"); call("renderOvenArea"); call("refreshBottom")
+            val text = allText(a.window.decorView)
+            assertTrue("probe 2 should say it's off: $text", text.contains("Off: Start cooking leaves it out"))
+            assertTrue("oven should say it's off: $text", text.contains("Off: Start cooking won't turn it on"))
+        }
         controller.visible()
 
         // A real phone's status bar (24dp) and 3-button navigation bar (48dp) over the app.
@@ -97,6 +109,12 @@ class ScreenshotTest {
         v is android.widget.TextView && v.text.toString().equals(text, ignoreCase = true) -> v
         v is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { findText(v.getChildAt(it), text) }
         else -> null
+    }
+
+    private fun allText(v: android.view.View): String = when (v) {
+        is android.widget.TextView -> v.text.toString()
+        is android.view.ViewGroup -> (0 until v.childCount).joinToString(" | ") { allText(v.getChildAt(it)) }
+        else -> ""
     }
 
     private fun findScroll(v: android.view.View): ScrollView? = when (v) {

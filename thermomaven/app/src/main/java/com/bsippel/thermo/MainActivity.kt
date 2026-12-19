@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import okhttp3.OkHttpClient
@@ -72,6 +73,12 @@ class MainActivity : Activity() {
     private var ovenDirty = false
     private var food: Cook? = null
 
+    // Which of probe 1, probe 2 and the oven this cook uses. On every time the app opens;
+    // switch one off before Start cooking to leave it out (it isn't stopped if already running).
+    private val use = booleanArrayOf(true, true, true)
+
+    private var ble: BleCapture? = null
+
     /** The two probes on screen: the first thermometer's first two. */
     private val device: Device? get() = devices.firstOrNull()
     private fun probe(i: Int): Probe? = device?.probes?.getOrNull(i)
@@ -83,6 +90,7 @@ class MainActivity : Activity() {
         vault = Vault(this)
         lastUsed = LastUsed(vault.prefs)
         myFoods = MyFoods(vault.prefs)
+        savedInstanceState?.getBooleanArray("use")?.copyInto(use)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(12)) }
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -145,6 +153,16 @@ class MainActivity : Activity() {
         refreshBottom()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBooleanArray("use", use)
+    }
+
+    override fun onDestroy() {
+        ble?.stop()
+        super.onDestroy()
+    }
+
     override fun onStart() {
         super.onStart()
         started = true
@@ -185,7 +203,7 @@ class MainActivity : Activity() {
         if (tm != null) parts += "probes"
         if (ovenLink != null) parts += "oven"
         startButton.text = if (anythingCooking()) "Update cook" else "Start cooking"
-        startButton.isEnabled = parts.isNotEmpty()
+        startButton.isEnabled = parts.isNotEmpty() && use.any { it }
         startButton.alpha = if (startButton.isEnabled) 1f else 0.4f
         stopButton.visibility = if (anythingCooking()) View.VISIBLE else View.INVISIBLE
     }
@@ -199,6 +217,7 @@ class MainActivity : Activity() {
 
         if (d != null && tm != null) {
             for (i in 0..1) {
+                if (!use[i]) continue
                 val p = probe(i) ?: continue
                 val name = p.label ?: "Probe ${i + 1}"
                 when {
@@ -215,6 +234,7 @@ class MainActivity : Activity() {
         val o = oven
         val link = ovenLink
         when {
+            !use[OVEN] -> {}
             link == null || o == null -> if (vault.hasGeSignIn) skipped += "oven not connected"
             !o.online -> skipped += "oven is offline"
             !o.remoteEnabled -> skipped += "oven: press Remote Enable on the range"
@@ -231,6 +251,7 @@ class MainActivity : Activity() {
         Diag.log("app", "start cooking: probes=${commands.map { it.first }} sent=$sent skipped=$skipped")
 
         if (commands.isEmpty()) {
+            if (sent.isEmpty() && skipped.isEmpty() && !use[0] && !use[1] && !use[OVEN]) skipped += "everything is switched off"
             report(sent, emptyList(), skipped)
             return
         }
@@ -573,8 +594,14 @@ class MainActivity : Activity() {
         private val stepper = Stepper(compact = true) { planProbeF[index] = it; probeDirty[index] = true; refreshTargetLine() }
         private val targetLine = text("", 12f).apply { alpha = 0.75f; gravity = Gravity.CENTER }
 
+        private val onOff = useSwitch(index) { refresh() }
+
         init {
-            view.addView(title)
+            view.addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(onOff)
+            })
             view.addView(reading)
             view.addView(state)
             view.addView(text("Target", 12f).apply { alpha = 0.6f; setPadding(0, dp(6), 0, 0) })
@@ -592,7 +619,9 @@ class MainActivity : Activity() {
                 else -> p.stateText + (p.remainingSec?.takeIf { it > 0 }?.let { " · ${it / 60} min" } ?: "")
             } + (p?.battery?.let { " · $it%" } ?: "")
             stepper.set(planProbeF[index])
-            view.alpha = if (p == null || p.isDocked) 0.6f else 1f
+            onOff.isChecked = use[index]
+            if (!use[index]) state.text = "Off: Start cooking leaves it out"
+            view.alpha = if (!use[index]) 0.45f else if (p == null || p.isDocked) 0.6f else 1f
             refreshTargetLine()
         }
 
@@ -758,11 +787,17 @@ class MainActivity : Activity() {
             planOvenF = it; ovenDirty = true
         }
         private var noteText: String? = null
+        private val onOff = useSwitch(OVEN) { refresh() }
 
         init {
             val top = LinearLayout(this@MainActivity).apply { gravity = Gravity.CENTER_VERTICAL }
             val left = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-            left.addView(title); left.addView(state)
+            left.addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(title)
+                addView(onOff, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+            })
+            left.addView(state)
             top.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
             top.addView(reading)
             view.addView(top)
@@ -793,6 +828,9 @@ class MainActivity : Activity() {
                 s.isOn -> "${Ge.stateText(s.stateHex)} · set to ${fmt(s.targetF)}"
                 else -> Ge.stateText(s.stateHex)
             }
+            onOff.isChecked = use[OVEN]
+            if (!use[OVEN]) state.text = "Off: Start cooking won't turn it on"
+            view.alpha = if (use[OVEN]) 1f else 0.45f
             reading.text = s.displayF?.let { fmt(it, unit = false) } ?: "—"
             remote.text = if (s.online && !s.remoteEnabled) "Press Remote Enable on the range to start it from here" else ""
             remote.visibility = if (remote.text.isEmpty()) View.GONE else View.VISIBLE
@@ -803,6 +841,19 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ Shared pieces
+
+    /** The on/off switch for probe 1, probe 2 or the oven ([OVEN]). */
+    private fun useSwitch(index: Int, changed: () -> Unit) = Switch(this).apply {
+        isChecked = use[index]
+        contentDescription = if (index == OVEN) "Use the oven" else "Use probe ${index + 1}"
+        setOnCheckedChangeListener { _, on ->
+            if (use[index] == on) return@setOnCheckedChangeListener
+            use[index] = on
+            Diag.log("app", "${contentDescription}: $on")
+            changed()
+            refreshBottom()
+        }
+    }
 
     /** − value + control. Holds whole °F; steps in the display unit. Tap the value to type one. */
     private inner class Stepper(
@@ -870,6 +921,7 @@ class MainActivity : Activity() {
         PopupMenu(this, anchor).apply {
             menu.add(if (vault.celsius) "Show °F" else "Show °C")
             menu.add("Diagnostics")
+            menu.add("Bluetooth recorder")
             if (vault.tmEmail != null) menu.add("Change ThermoMaven sign-in")
             menu.add(if (vault.geEmail != null || vault.geRefreshToken != null) "Change GE sign-in" else "Connect GE oven")
             if (vault.tmEmail != null) menu.add("Sign out of ThermoMaven")
@@ -881,6 +933,7 @@ class MainActivity : Activity() {
                         renderProbeArea(); renderOvenArea(); refreshBottom()
                     }
                     "Diagnostics" -> showDiagnostics()
+                    "Bluetooth recorder" -> openBluetoothRecorder()
                     "Change ThermoMaven sign-in" -> askTmSignIn(null)
                     "Change GE sign-in", "Connect GE oven" -> askGeSignIn(null)
                     "Sign out of ThermoMaven" -> {
@@ -911,6 +964,85 @@ class MainActivity : Activity() {
 
     private fun errorText(msg: String) = text(msg, 15f, bold = true).apply {
         setTextColor(0xFFE03131.toInt()); setPadding(0, dp(6), 0, dp(4))
+    }
+
+    // ------------------------------------------------------------------ Bluetooth recorder
+
+    private fun blePermissions(): Array<String> = if (android.os.Build.VERSION.SDK_INT >= 31)
+        arrayOf(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
+    else arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_BLE) return
+        if (grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+            openBluetoothRecorder()
+        } else toast("The recorder needs the Nearby devices (Bluetooth) permission")
+    }
+
+    /** What the cloud says right now, for lining up against the Bluetooth bytes. */
+    private fun cloudSummary(): String = device?.let { d ->
+        d.probes.joinToString("; ") { p ->
+            "${p.color} ${p.current?.let { "%.1f°F".format(it / 10.0) } ?: "—"} ambient ${p.ambient?.let { "%.1f°F".format(it / 10.0) } ?: "—"} " +
+                "target ${p.target?.let { "%.0f°F".format(it / 10.0) } ?: "—"} ${p.state} battery ${p.battery ?: "—"}"
+        } + " · base battery ${d.battery ?: "—"}"
+    } ?: "no cloud reading (not connected)"
+
+    /**
+     * Records what the thermometer sends over Bluetooth into the diagnostics log, so the format
+     * can be worked out and Bluetooth readings added. Only listens; never sends a command.
+     */
+    private fun openBluetoothRecorder() {
+        val missing = blePermissions().filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) return requestPermissions(missing.toTypedArray(), REQ_BLE)
+        val cap = ble ?: BleCapture(this) { cloudSummary() }.also { ble = it }
+        if (!cap.available) return toast("This phone has no Bluetooth")
+        if (!cap.enabled) return toast("Turn on Bluetooth first")
+
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
+        box.addView(text("ThermoMaven doesn't publish how the thermometer talks over Bluetooth. This records what " +
+            "it sends, so Bluetooth readings can be added. It only listens and never changes anything.\n\n" +
+            "1. Close the ThermoMaven app (the thermometer may talk to one phone at a time).\n" +
+            "2. Take a probe out of the dock and warm it in your hand, so the numbers change.\n" +
+            "3. Tap Search, then your thermometer. Let it record 3–5 minutes.\n" +
+            "4. Stop, then ⋮ → Diagnostics → Share." +
+            (if (android.os.Build.VERSION.SDK_INT < 31) "\n\nThis phone also needs Location turned on to search." else ""), 14f))
+        val status = text("", 14f, bold = true).apply { setPadding(0, dp(10), 0, dp(4)) }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val search = Button(this).apply { text = "Search"; isAllCaps = false }
+        val stop = Button(this).apply { text = "Stop recording"; isAllCaps = false; visibility = View.GONE }
+        box.addView(search); box.addView(status); box.addView(list); box.addView(stop)
+
+        search.setOnClickListener {
+            search.isEnabled = false
+            list.removeAllViews()
+            status.text = "Searching…"
+            cap.scan(12, { found ->
+                list.removeAllViews()
+                for (f in found.take(12)) list.addView(Button(this).apply {
+                    isAllCaps = false; gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    text = (if (f.likely) "★ " else "") + "${f.name}  (signal ${f.rssi})"
+                    setOnClickListener {
+                        list.removeAllViews(); search.isEnabled = false; stop.visibility = View.VISIBLE
+                        cap.record(f, 10 * 60) { msg -> status.text = msg }
+                    }
+                })
+            }) {
+                search.isEnabled = true
+                status.text = if (list.childCount == 0) "Nothing found. Is the thermometer on and nearby?"
+                    else "Tap your thermometer (★ = looks like one):"
+            }
+        }
+        stop.setOnClickListener {
+            cap.stop()
+            stop.visibility = View.GONE; search.isEnabled = true
+            status.text = "Recorded ${cap.lines} lines. Now ⋮ → Diagnostics → Share."
+        }
+        AlertDialog.Builder(this).setTitle("Bluetooth recorder")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("Close", null)
+            .setOnDismissListener { cap.stop() }
+            .show()
     }
 
     /** The log, with Share (to send it to whoever is fixing things) and Clear. */
@@ -984,5 +1116,8 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_GE = 7
+        private const val REQ_BLE = 8
+        /** Index of the oven in [use]; 0 and 1 are the probes. */
+        private const val OVEN = 2
     }
 }

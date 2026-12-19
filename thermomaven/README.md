@@ -19,6 +19,24 @@ show with a ★ and can be removed by holding them.
 Probes in the dock are skipped, and the oven is only started when Remote Enable is on; the app
 says what it skipped.
 
+**On/off switches.** Probe 1, Probe 2 and the oven each have a switch, on every time the app
+opens. Switch one off before **Start cooking** to leave it out, e.g. on the grill with one
+probe and no oven. Switching off doesn't stop something that's already running; **Stop
+everything** still stops it all.
+
+## Bluetooth
+
+ThermoMaven doesn't publish how the G2 talks over Bluetooth, and the community projects only use
+its cloud. So for now the probes are read through the cloud, which works anywhere as long as
+the G2 base station is on Wi-Fi (the phone can be on mobile data).
+
+**⋮ → Bluetooth recorder** is the first step to reading them over Bluetooth. It finds the
+thermometer, connects, lists what it offers and records everything it sends into Diagnostics,
+next to the cloud's readings every 5 seconds, so the bytes can be matched to known temperatures.
+It only listens and never sends a command. Close the ThermoMaven app first, since the
+thermometer may only talk to one phone at a time. Share the recording (⋮ → Diagnostics → Share)
+to have Bluetooth readings added.
+
 ## Setup
 
 1. Install `Probity.apk` (allow installs from your browser or files app when asked).
