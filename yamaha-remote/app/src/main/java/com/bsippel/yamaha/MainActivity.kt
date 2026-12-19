@@ -275,7 +275,7 @@ class MainActivity : Activity() {
     private fun showStatus(s: Status) {
         if (screen != Screen.HOME) return
         val caps = store.caps ?: return
-        statusText?.text = if (!s.power) "Off (standby). Tap Music or Movie to turn it on."
+        statusText?.text = if (!s.power) "Off (standby). Tap Stereo or Surround to turn it on."
         else listOfNotNull("On", s.input?.let { inputLabel(it) }, s.program?.let { Programs.label(it) })
             .joinToString("  ·  ")
         volumeText?.text = when {

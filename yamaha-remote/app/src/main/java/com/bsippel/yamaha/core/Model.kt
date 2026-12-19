@@ -5,8 +5,9 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 enum class Mode(val title: String, val subtitle: String) {
-    MUSIC("Music", "Stereo for YouTube and music"),
-    MOVIE("Movie", "Surround sound"),
+    // The names stay MUSIC and MOVIE: saved settings are stored under them.
+    MUSIC("Stereo", "For music and YouTube"),
+    MOVIE("Surround", "For movies and TV"),
 }
 
 /** Which protocol does a job. */

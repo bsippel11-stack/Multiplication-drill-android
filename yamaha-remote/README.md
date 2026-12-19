@@ -3,12 +3,12 @@
 A simple Android app (Android 8+) for a Yamaha receiver, made for the RX-V681. It has two
 big buttons:
 
-- **Music**: stereo for YouTube and music.
-- **Movie**: surround sound.
+- **Stereo**: for music and YouTube.
+- **Surround**: for movies and TV.
 
 Each button remembers its own **sound mode, input and level for every speaker** (Front L/R,
 Center, Surround L/R, Subwoofer…). Tapping a button puts all of them back on the receiver.
-Under each button, **Adjust … speakers** opens that mode's settings. The receiver plays the
+Under each button, **Adjust stereo speakers** / **Adjust surround speakers** opens that mode's settings. The receiver plays the
 mode while it's open, so every change is heard straight away. Changes save by themselves.
 
 The home screen also has volume −/+, Mute and Power. It shows what the receiver is doing,
@@ -32,8 +32,8 @@ Both buttons start from the levels the receiver already has (its YPAO calibratio
 turns off Pure Direct, which would otherwise bypass sound modes and levels, and only
 rewrites the speaker levels that differ.
 
-Default sound modes: Music = 2ch Stereo. For a big room, "Stereo on all speakers" is in the
-menu. Movie = Surround Decoder, which also turns stereo sources into surround, or Straight
+Default sound modes: Stereo = 2ch Stereo. For a big room, "Stereo on all speakers" is in the
+menu. Surround = Surround Decoder, which also turns stereo sources into surround, or Straight
 if the receiver lacks it.
 
 ## Build
