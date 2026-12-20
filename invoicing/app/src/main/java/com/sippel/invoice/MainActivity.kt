@@ -551,6 +551,12 @@ class MainActivity : Activity() {
             }
         }
 
+        // Saves (leaving does) and goes straight home, however many screens deep.
+        col.addView(button("✓ Done", filled = true) {
+            show({ home() }, root = true)
+            toast("${kind} #${store.job(id)?.shownNumber().orEmpty()} saved")
+        }, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(16) })
+
         col.addView(button("Delete this job", filled = false) {
             confirm("Delete this job${if (job.uploaded > 0) " (and its row in the Google Sheet)" else ""}?", "Delete") {
                 leaving = null
