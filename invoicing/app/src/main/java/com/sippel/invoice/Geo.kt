@@ -6,7 +6,7 @@ import org.json.JSONObject
 object Geo {
     const val KEY = "f371a1a8660b49958b2ceb50f031656e"
 
-    data class Address(val street: String, val city: String, val state: String, val zip: String)
+    data class Address(val street: String, val city: String, val state: String, val zip: String, val lat: Double = 0.0, val lon: Double = 0.0)
 
     fun reverseUrl(lat: Double, lon: Double, base: String = "https://api.geoapify.com") =
         "$base/v1/geocode/reverse?lat=$lat&lon=$lon&format=json&apiKey=$KEY"
@@ -22,6 +22,6 @@ object Geo {
             .filter { it.isNotBlank() }.joinToString(" ")
         val state = r.optString("state_code").ifBlank { r.optString("state") }.uppercase()
             .let { if (it.length == 2) it else r.optString("state") }
-        return Address(street, r.optString("city"), state, r.optString("postcode"))
+        return Address(street, r.optString("city"), state, r.optString("postcode"), r.optDouble("lat", 0.0), r.optDouble("lon", 0.0))
     }
 }

@@ -97,6 +97,8 @@ class MainActivity : Activity() {
             WindowInsets.CONSUMED
         }
         Sync.schedule(this)
+        // Map positions of past jobs, for suggesting the customer nearby.
+        io.execute { runCatching { CaptureActivity.locatePastJobs(this) } }
         val job = intent.getStringExtra(EXTRA_JOB)
         if (job != null) { show({ home() }, root = true); show({ jobScreen(job) }) } else show({ home() }, root = true)
     }
@@ -314,23 +316,25 @@ class MainActivity : Activity() {
         header("Customer")
         val name = field("Name", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_PERSON_NAME, inv.name)
         val phone = field("Phone", InputType.TYPE_CLASS_PHONE, inv.phone)
-        if (inv.name.isBlank() || inv.phone.isBlank()) {
-            col.addView(button("👤 Pick the customer from contacts", filled = false) {
-                pickedContact = { n, p ->
-                    if (n.isNotBlank()) name.setText(n)
-                    if (p.isNotBlank()) phone.setText(p)
-                }
-                try {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(Intent(Intent.ACTION_PICK, android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI), REQ_CONTACT)
-                } catch (e: ActivityNotFoundException) { toast("No contacts app") }
-            }, lp(top = 4))
-        }
+        // Street etc. are made just below; filled in through these once they exist.
+        var fillAddress: (Invoice) -> Unit = {}
+        col.addView(button("👤 Pick a past customer", filled = false) {
+            pickCustomer(id) { past ->
+                name.setText(past.name)
+                if (past.phone.isNotBlank()) phone.setText(past.phone)
+                fillAddress(past)
+            }
+        }, lp(top = 4))
         val street = field("Street", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS, inv.street)
         val r = hrow()
         val city = field("City", InputType.TYPE_TEXT_FLAG_CAP_WORDS, inv.city, r, 2f)
         val state = field("State", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, inv.state, r, 1f)
         val zip = field("Zip", InputType.TYPE_CLASS_NUMBER, inv.zip, r, 1.3f)
+        fillAddress = { past ->
+            if (street.text.isBlank()) {
+                street.setText(past.street); city.setText(past.city); state.setText(past.state); zip.setText(past.zip)
+            }
+        }
         val locStatus = label("", 13f).apply { visibility = View.GONE }
         val br = hrow()
         br.addView(button("🚗 Navigate", filled = false) {
@@ -344,6 +348,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(0, dp(52), 1.4f))
         br.addView(button("📍 I'm here", filled = false) {
             useLocation(locStatus) { a ->
+                if (a.lat != 0.0) store.job(id)?.let { store.put(it.copy(lat = a.lat, lon = a.lon)) }
                 if (a.street.isNotBlank()) street.setText(a.street)
                 if (a.city.isNotBlank()) city.setText(a.city)
                 if (a.state.isNotBlank()) state.setText(a.state)
@@ -351,9 +356,10 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
         col.addView(locStatus)
-        if (inv.street.isNotBlank() && (inv.city.isBlank() || inv.zip.isBlank())) {
+        if (inv.street.isNotBlank() && (inv.city.isBlank() || inv.zip.isBlank() || job.lat == 0.0)) {
             io.execute {
-                val filled = CaptureActivity.fillCity(this, inv) ?: return@execute
+                val filled = CaptureActivity.locate(this, inv) ?: return@execute
+                if (filled.lat != 0.0) store.job(id)?.let { store.put(it.copy(lat = filled.lat, lon = filled.lon)) }
                 main.post {
                     if (city.text.isBlank()) city.setText(filled.city)
                     if (state.text.isBlank()) state.setText(filled.state)
@@ -527,6 +533,73 @@ class MainActivity : Activity() {
         }, lp(top = 32))
 
         leaving = { save() }
+    }
+
+    /**
+     * Past customers from the job history: the one nearest to where you are first (if within a
+     * mile), then everyone A to Z, with a search box.
+     */
+    private fun pickCustomer(currentJob: String, then: (Invoice) -> Unit) {
+        data class Customer(val inv: Invoice, val lat: Double, val lon: Double)
+        val customers = store.jobs().filter { it.id != currentJob && it.invoice.name.isNotBlank() }
+            .groupBy { it.invoice.name.trim().lowercase() }
+            .map { (_, jobs) ->
+                // Newest job for their details; any job's map position.
+                val newest = jobs.first()
+                val placed = jobs.firstOrNull { it.lat != 0.0 }
+                Customer(newest.invoice.copy(phone = newest.invoice.phone.ifBlank { jobs.firstOrNull { it.invoice.phone.isNotBlank() }?.invoice?.phone.orEmpty() }),
+                    placed?.lat ?: 0.0, placed?.lon ?: 0.0)
+            }
+            .sortedBy { it.inv.name.trim().lowercase() }
+        if (customers.isEmpty()) { toast("No past customers yet. They show up here after their first job."); return }
+        // Look up map positions of older jobs for next time.
+        io.execute { runCatching { CaptureActivity.locatePastJobs(this) } }
+
+        val here = runCatching {
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) null
+            else getSystemService(LocationManager::class.java).let { lm ->
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                    .mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+            }
+        }.getOrNull()
+        val nearby = here?.let { h ->
+            customers.filter { it.lat != 0.0 }
+                .map { it to TripMeter.distance(h.latitude, h.longitude, it.lat, it.lon) }
+                .minByOrNull { it.second }?.takeIf { it.second <= TripMeter.METERS_PER_MILE }
+        }
+
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
+        val search = EditText(this).apply { hint = "Search name, phone or street"; textSize = 16f; isSingleLine = true }
+        box.addView(search)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dp(420)))
+        lateinit var dialog: AlertDialog
+        fun row(title: String, sub: String, highlight: Boolean, c: Customer) {
+            list.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                if (highlight) background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(soft) }
+                addView(label(title, 16f, bold = true).apply { if (highlight) setTextColor(brand) })
+                if (sub.isNotBlank()) addView(label(sub, 13f))
+                setOnClickListener { dialog.dismiss(); then(c.inv) }
+            }, lp(top = 2))
+        }
+        fun draw() {
+            list.removeAllViews()
+            val q = search.text.toString().trim().lowercase()
+            fun hit(c: Customer) = q.isEmpty() || listOf(c.inv.name, c.inv.phone, c.inv.street, c.inv.city).any { it.lowercase().contains(q) }
+            nearby?.takeIf { q.isEmpty() }?.let { (c, m) ->
+                row("📍 Nearby (${miles(m / TripMeter.METERS_PER_MILE)} mi): ${c.inv.name}", listOf(c.inv.phone, c.inv.fullAddress())
+                    .filter { it.isNotBlank() }.joinToString(" · "), true, c)
+            }
+            val shown = customers.filter(::hit)
+            for (c in shown) row(c.inv.name, listOf(c.inv.phone, c.inv.fullAddress()).filter { it.isNotBlank() }.joinToString(" · "), false, c)
+            if (shown.isEmpty()) list.addView(label("No one matches.", 14f))
+        }
+        search.addTextChangedListener(watcher { draw() })
+        draw()
+        dialog = AlertDialog.Builder(this).setTitle("Past customers").setView(box)
+            .setNegativeButton("Cancel", null).show()
     }
 
     /** The standard items list; picking one fills in the last price used. */
@@ -873,21 +946,6 @@ class MainActivity : Activity() {
         requestPermissions(wanted.toTypedArray(), REQ_PERMS)
     }
 
-    private var pickedContact: ((String, String) -> Unit)? = null
-
-    @Deprecated("Contact picker result")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
-        val uri = data?.data
-        if (requestCode != REQ_CONTACT || resultCode != RESULT_OK || uri == null) return
-        runCatching {
-            contentResolver.query(uri, arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use {
-                if (it.moveToFirst()) pickedContact?.invoke(it.getString(0).orEmpty(), TextParse.formatPhone(it.getString(1).orEmpty()))
-            }
-        }.onFailure { toast("Couldn't read that contact") }
-    }
-
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val f = afterPermissions
@@ -1030,7 +1088,6 @@ class MainActivity : Activity() {
     companion object {
         const val EXTRA_JOB = "job"
         private const val REQ_PERMS = 1
-        private const val REQ_CONTACT = 2
 
         const val SETUP_STEPS = "One-time setup, easiest on a computer:\n" +
             "1. Go to sheets.new and name the sheet (e.g. Sippel Plumbing).\n" +

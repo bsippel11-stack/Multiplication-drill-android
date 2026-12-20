@@ -79,11 +79,13 @@ class CaptureActivity : Activity() {
             val i = j.invoice
             val filled = i.copy(name = i.name.ifBlank { lead.name }, phone = i.phone.ifBlank { lead.phone },
                 city = i.city.ifBlank { lead.city }, state = i.state.ifBlank { lead.state }, zip = i.zip.ifBlank { lead.zip })
-            if (filled != i) j.copy(invoice = filled, updated = System.currentTimeMillis()).also(store::put) else j
+            val located = if (j.lat == 0.0 && lead.lat != 0.0) j.copy(lat = lead.lat, lon = lead.lon) else j
+            if (filled != i) located.copy(invoice = filled, updated = System.currentTimeMillis()).also(store::put)
+            else located.also { if (it != j) store.put(it) }
         } ?: Job(invoice = Invoice(
             name = lead.name, phone = lead.phone, street = lead.street,
             city = lead.city, state = lead.state, zip = lead.zip,
-        )).also(store::put)
+        ), lat = lead.lat, lon = lead.lon).also(store::put)
 
         val destination = lead.address().ifBlank { raw }
         if (!lead.hasAddress() && raw.none { it.isDigit() }) {
@@ -165,6 +167,8 @@ class CaptureActivity : Activity() {
                 lead = fromContacts(c, lead, log)
             }
 
+            // Only when something's missing, so navigation isn't held up; map positions for
+            // other jobs are found later in the background.
             if (lead.hasAddress() && (lead.city.isBlank() || lead.zip.isBlank())) {
                 val filled = lookUpCity(c, lead, log)
                 if (filled != null) lead = filled
@@ -307,16 +311,28 @@ class CaptureActivity : Activity() {
                     log += "City lookup: best match was ${a.street}, ${a.city}: not the same street"; return@runCatching null
                 }
                 log += "City lookup: ${a.city}, ${a.state} ${a.zip}"
-                lead.copy(city = lead.city.ifBlank { a.city }, state = lead.state.ifBlank { a.state }, zip = lead.zip.ifBlank { a.zip })
+                lead.copy(city = lead.city.ifBlank { a.city }, state = lead.state.ifBlank { a.state }, zip = lead.zip.ifBlank { a.zip },
+                    lat = a.lat, lon = a.lon)
             }.onFailure { log += "City lookup: no internet or failed (${it.message})" }.getOrNull()
         }
 
-        /** Fills in a job's missing city, state and zip (when there was no internet at the time). */
-        fun fillCity(c: Context, inv: Invoice): Invoice? {
-            if (inv.street.isBlank() || (inv.city.isNotBlank() && inv.zip.isNotBlank())) return null
-            val lead = lookUpCity(c, Lead(street = inv.street, city = inv.city, state = inv.state, zip = inv.zip), mutableListOf())
-                ?: return null
-            return inv.copy(city = lead.city, state = lead.state, zip = lead.zip)
+        /**
+         * Looks up a job's address (needs internet): fills a missing city, state and zip, and
+         * gives where it is on the map.
+         */
+        fun locate(c: Context, inv: Invoice): Lead? {
+            if (inv.street.isBlank()) return null
+            return lookUpCity(c, Lead(street = inv.street, city = inv.city, state = inv.state, zip = inv.zip), mutableListOf())
+        }
+
+        /** Finds map positions for past jobs that don't have one yet (a few at a time). */
+        fun locatePastJobs(c: Context, max: Int = 15) {
+            val store = Store.get(c)
+            for (j in store.jobs().filter { it.lat == 0.0 && it.invoice.street.isNotBlank() }.take(max)) {
+                val l = runCatching { locate(c, j.invoice) }.getOrNull() ?: continue
+                if (l.lat == 0.0) continue
+                store.job(j.id)?.let { store.put(it.copy(lat = l.lat, lon = l.lon)) }
+            }
         }
 
         private fun contactNumber(c: Context, contact: Uri): String? {

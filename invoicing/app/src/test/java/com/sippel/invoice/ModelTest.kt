@@ -45,7 +45,7 @@ class ModelTest {
     }
 
     @Test fun jsonRoundTrip() {
-        val j = Job(invoice = sample.copy(paid = true, notes = "Line 1\nLine 2"), pdfAt = 5, pdfName = "x.pdf")
+        val j = Job(invoice = sample.copy(paid = true, notes = "Line 1\nLine 2"), pdfAt = 5, pdfName = "x.pdf", lat = 42.1, lon = -88.3)
         assertEquals(j, Job.fromJson(j.toJson()))
         val t = Trip(jobId = j.id, label = "Tim", miles = 23.4, end = 9)
         assertEquals(t, Trip.fromJson(t.toJson()))
@@ -176,6 +176,7 @@ class ModelTest {
             "state":"Illinois","state_code":"IL","postcode":"60152"}]}"""
         assertEquals(Geo.Address("12 Main Street", "Marengo", "IL", "60152"), Geo.parseAddress(json))
         assertNull(Geo.parseAddress("""{"results":[]}"""))
+        assertEquals(42.2, Geo.parseAddress("""{"results":[{"street":"Main St","lat":42.2,"lon":-88.3}]}""")!!.lat, 0.0)
         assertFalse(Geo.reverseUrl(1.0, 2.0).contains(" "))
     }
 }

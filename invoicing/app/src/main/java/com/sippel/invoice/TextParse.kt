@@ -10,6 +10,9 @@ data class Lead(
     val city: String = "",
     val state: String = "",
     val zip: String = "",
+    /** Where the address is on the map, once looked up (0 = not known). */
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
 ) {
     fun hasAddress() = street.isNotBlank()
     fun address(): String = listOf(street, listOf(city, listOf(state, zip).filter { it.isNotBlank() }.joinToString(" "))

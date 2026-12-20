@@ -144,19 +144,24 @@ data class Job(
     val driveLink: String = "",
     /** Mileage follows the trips until it's typed over. */
     val milesFromTrips: Boolean = true,
+    /** Where the customer is on the map (0 = not known yet), for suggesting customers nearby. */
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
     override val updated: Long = System.currentTimeMillis(),
     override val uploaded: Long = 0,
 ) : Record {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("created", created)
         .put("invoice", invoice.toJson()).put("pdfAt", pdfAt).put("pdfName", pdfName)
         .put("pdfUri", pdfUri).put("driveLink", driveLink).put("milesFromTrips", milesFromTrips)
+        .put("lat", lat).put("lon", lon)
         .put("updated", updated).put("uploaded", uploaded)
 
     companion object {
         fun fromJson(o: JSONObject) = Job(
             o.getString("id"), o.optLong("created"), Invoice.fromJson(o.optJSONObject("invoice") ?: JSONObject()),
             o.optLong("pdfAt"), o.optString("pdfName"), o.optString("pdfUri"), o.optString("driveLink"),
-            o.optBoolean("milesFromTrips", true), o.optLong("updated"), o.optLong("uploaded"),
+            o.optBoolean("milesFromTrips", true), o.optDouble("lat", 0.0), o.optDouble("lon", 0.0),
+            o.optLong("updated"), o.optLong("uploaded"),
         )
     }
 }
