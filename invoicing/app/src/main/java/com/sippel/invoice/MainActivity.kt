@@ -828,14 +828,40 @@ class MainActivity : Activity() {
         }, lp(top = 6))
 
         header("Old customers")
-        val oldUrl = field("Old tracker link (Google Sheet)", InputType.TYPE_TEXT_VARIATION_URI, settings.oldSheetUrl)
+        val oldCount = label("${store.customers().size} customers imported from your old tracker", 14f)
+        col.addView(oldCount)
+        col.addView(button("Import from a file (.xlsx or .csv)", filled = false) {
+            onFilePicked = { uri ->
+                oldCount.text = "Importing…"
+                io.execute {
+                    val r = runCatching {
+                        val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
+                        val (list, read) = contentResolver.openInputStream(uri)!!.use { Xlsx.customersFromFile(it, name) }
+                        if (list.isEmpty()) error("No customer names found in $name. Read: ${read.ifEmpty { "no tabs" }}. " +
+                            "Each tab needs a Name or Customer heading in its first 10 rows.")
+                        "✓ ${store.setCustomers(list)} customers (duplicates merged) from ${list.size} rows. Tabs: $read"
+                    }
+                    main.post {
+                        oldCount.text = r.getOrElse { "✗ ${it.message}" }
+                        if (r.isSuccess) io.execute { runCatching { CaptureActivity.locatePastJobs(this, 40) } }
+                    }
+                }
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/csv",
+                    "text/comma-separated-values", "application/vnd.ms-excel", "application/octet-stream")), REQ_FILE)
+        }, lp(top = 4))
+        col.addView(label("Pick your old tracker (.xlsx) from Downloads, Drive or wherever it's saved. Every tab is read " +
+            "(2023, 2024…) and the same customer across tabs is merged into one. Importing again replaces the list.", 13f))
+        val oldUrl = field("Or: old tracker link (Google Sheet)", InputType.TYPE_TEXT_VARIATION_URI, settings.oldSheetUrl)
         col.addView(button("Paste old tracker link", filled = false) {
             val clip = getSystemService(ClipboardManager::class.java).primaryClip
             val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
             if (text.contains("docs.google.com/spreadsheets")) oldUrl.setText(text) else toast("Copy the old sheet's link first")
         }, lp(top = 4))
-        val oldCount = label("${store.customers().size} customers imported from your old tracker", 14f)
-        col.addView(oldCount)
         col.addView(button("Import old customers from the sheet", filled = false) {
             settings.sheetUrl = url.text.toString()
             settings.oldSheetUrl = oldUrl.text.toString()
@@ -848,7 +874,7 @@ class MainActivity : Activity() {
                 }
             }
         }, lp(top = 4))
-        col.addView(label("Paste the link to your old tracker (open it, Share › Copy link, or copy it from the address bar). " +
+        col.addView(label("If it's a Google Sheet instead, paste the link to your old tracker (open it, Share › Copy link, or copy it from the address bar). " +
             "Every tab (2023, 2024…) is read and the same customer across tabs is merged into one. " +
             "Import again any time; it replaces the list.", 13f))
 
@@ -947,6 +973,15 @@ class MainActivity : Activity() {
             if (TripService.canTrack(this)) then() else toast("The app needs location permission to count miles.")
         }
         requestPermissions(wanted.toTypedArray(), REQ_PERMS)
+    }
+
+    private var onFilePicked: ((Uri) -> Unit)? = null
+
+    @Deprecated("File picker result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (requestCode == REQ_FILE && resultCode == RESULT_OK) onFilePicked?.invoke(uri)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -1091,6 +1126,7 @@ class MainActivity : Activity() {
     companion object {
         const val EXTRA_JOB = "job"
         private const val REQ_PERMS = 1
+        private const val REQ_FILE = 3
 
         const val SETUP_STEPS = "One-time setup, easiest on a computer:\n" +
             "1. Go to sheets.new and name the sheet (e.g. Sippel Plumbing).\n" +
