@@ -31,6 +31,7 @@ class ScreenshotTest {
         store.put(Trip(jobId = job.id, label = "Tim Sughroue", address = "431 Mahogany Drive", miles = 23.4, end = System.currentTimeMillis()))
         store.put(LogEntry(kind = "GAS", values = mapOf("total" to "52.10", "gallons" to "15.2", "station" to "Shell")))
         store.put(LogEntry(kind = "REPAIR", values = mapOf("what" to "Front brakes", "cost" to "389.00", "shop" to "Midas")))
+        store.put(LogEntry(kind = "OTHER", values = mapOf("what" to "Milwaukee PEX expander", "cost" to "429.00", "category" to "Tools", "vendor" to "Home Depot")))
 
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
         val a = c.get()

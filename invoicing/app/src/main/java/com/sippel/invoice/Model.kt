@@ -246,7 +246,20 @@ enum class LogKind(val title: String, val tab: String, val fields: List<LogField
         LogField("shop", "Shop"),
         LogField("odometer", "Odometer", number = true),
         LogField("notes", "Notes"),
+    )),
+    /** Anything else for the business: tools, supplies, phone, insurance... */
+    OTHER("Expense", "Expenses", listOf(
+        LogField("what", "What for"),
+        LogField("cost", "Amount $", number = true, money = true),
+        LogField("category", "Category"),
+        LogField("vendor", "Where (store, company)"),
+        LogField("notes", "Notes"),
     ));
+
+    companion object {
+        /** Quick picks for an expense's category. */
+        val CATEGORIES = listOf("Tools", "Supplies", "Phone", "Insurance", "License / permits", "Truck", "Meals", "Office", "Advertising", "Other")
+    }
 
     /** Gas: any two of total, gallons and price work out the third. */
     fun complete(values: Map<String, String>): Map<String, String> {

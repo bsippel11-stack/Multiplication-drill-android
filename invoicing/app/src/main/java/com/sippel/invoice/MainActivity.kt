@@ -251,7 +251,7 @@ class MainActivity : Activity() {
         row("⛽ Log gas" to { show({ logScreen(LogKind.GAS, null) }) },
             "🔧 Car repair" to { show({ logScreen(LogKind.REPAIR, null) }) })
         row("💲 Parts & prices" to { show({ partsScreen(null) }) },
-            "Trips, gas & repairs" to { show({ historyScreen() }) })
+            "🧾 Expenses" to { show({ historyScreen() }) })
 
         val today = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis
         val upcoming = store.jobs().filter { it.visitAt >= today }.sortedBy { it.visitAt }
@@ -936,6 +936,14 @@ class MainActivity : Activity() {
             else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, old?.get(f.key).orEmpty())
         }
         if (kind == LogKind.GAS) col.addView(label("Fill in any two of total, gallons and price; the app works out the third.", 13f))
+        if (kind == LogKind.OTHER) {
+            val category = inputs.getValue("category")
+            col.addView(button("Pick a category", filled = false) {
+                AlertDialog.Builder(this).setTitle("Category")
+                    .setItems(LogKind.CATEGORIES.toTypedArray()) { _, i -> category.setText(LogKind.CATEGORIES[i]) }
+                    .setNegativeButton("Cancel", null).show()
+            }, lp(top = 4))
+        }
 
         fun values() = kind.complete(inputs.mapValues { it.value.text.toString().trim() })
         col.addView(button("Save", filled = true, color = accent) {
@@ -954,17 +962,31 @@ class MainActivity : Activity() {
         }, lp(top = 24))
     }
 
-    // ---- Trips, gas and repairs ----
+    // ---- Expenses: gas, car repairs, anything else, and trips ----
 
     private fun historyScreen() {
-        page("Trips, gas & repairs")
+        page("Expenses")
+        col.addView(button("+ New expense", filled = true) { show({ logScreen(LogKind.OTHER, null) }) },
+            LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(4) })
+        val quick = hrow()
+        quick.addView(button("⛽ Gas", filled = false) { show({ logScreen(LogKind.GAS, null) }) }, LinearLayout.LayoutParams(0, dp(52), 1f))
+        quick.addView(button("🔧 Car repair", filled = false) { show({ logScreen(LogKind.REPAIR, null) }) },
+            LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
+        quick.addView(button("🚗 Trip", filled = false) { startErrand() },
+            LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
         val trips = store.trips().filter { it.end > 0 }
         val logs = store.logs()
         val month = today().substring(0, 7)
         val monthMiles = trips.filter { dateOf(it.start).startsWith(month) }.sumOf { it.miles }
-        val monthGas = logs.filter { it.kind == LogKind.GAS.name && it.date.startsWith(month) }
-            .mapNotNull { Invoice.money(it["total"]) }.fold(java.math.BigDecimal.ZERO, java.math.BigDecimal::add)
-        col.addView(label("This month: ${miles(monthMiles)} miles driven, ${Invoice.dollars(monthGas)} in gas", 15f, bold = true), lp(top = 6))
+        fun sum(kind: LogKind, key: String) = logs.filter { it.kind == kind.name && it.date.startsWith(month) }
+            .mapNotNull { Invoice.money(it[key]) }.fold(java.math.BigDecimal.ZERO, java.math.BigDecimal::add)
+        val monthGas = sum(LogKind.GAS, "total")
+        val monthRepairs = sum(LogKind.REPAIR, "cost")
+        val monthOther = sum(LogKind.OTHER, "cost")
+        header("This month")
+        col.addView(label("${Invoice.dollars(monthGas + monthRepairs + monthOther)} spent · ${miles(monthMiles)} miles driven", 16f, bold = true))
+        col.addView(label("Gas ${Invoice.dollars(monthGas)} · Car repairs ${Invoice.dollars(monthRepairs)} · Other ${Invoice.dollars(monthOther)}", 14f))
+        header("Everything")
 
         data class Entry(val sortKey: String, val view: () -> View)
         val entries = trips.map { t ->
@@ -985,6 +1007,9 @@ class MainActivity : Activity() {
                         addView(label(listOf(l.date, l["gallons"].takeIf { it.isNotBlank() }?.let { "$it gal" },
                             l["station"], l["odometer"].takeIf { it.isNotBlank() }?.let { "odometer $it" })
                             .filterNot { it.isNullOrBlank() }.joinToString(" · "), 13f))
+                    } else if (l.kind == LogKind.OTHER.name) {
+                        addView(label("🧾 ${l["what"].ifBlank { "Expense" }} ${l["cost"].takeIf { it.isNotBlank() }?.let { "$$it" } ?: ""}", 16f, bold = true))
+                        addView(label(listOf(l.date, l["category"], l["vendor"]).filter { it.isNotBlank() }.joinToString(" · "), 13f))
                     } else {
                         addView(label("🔧 ${l["what"].ifBlank { "Car repair" }} ${l["cost"].takeIf { it.isNotBlank() }?.let { "$$it" } ?: ""}", 16f, bold = true))
                         addView(label(listOf(l.date, l["shop"]).filter { it.isNotBlank() }.joinToString(" · "), 13f))
@@ -1454,6 +1479,6 @@ class MainActivity : Activity() {
             "3. Deploy › New deployment › type: Web app. Execute as: Me. Who has access: Anyone. Deploy, " +
             "then allow access (Advanced › Go to project).\n" +
             "4. Copy the Web app link, get it to this phone (text or email it to yourself), tap Paste link, then Test it.\n" +
-            "The tabs (Invoices, Trips, Gas, Car repairs) are made by themselves."
+            "The tabs (Invoices, Trips, Gas, Car repairs, Expenses) are made by themselves."
     }
 }
