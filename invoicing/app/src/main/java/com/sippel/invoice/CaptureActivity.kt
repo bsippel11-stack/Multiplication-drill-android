@@ -158,6 +158,13 @@ class CaptureActivity : Activity() {
                 )
             } else log += "No matching text found."
 
+            if (lead.hasAddress() && (lead.name.isBlank() || lead.phone.isBlank())) {
+                lead = fromPastJobs(c, lead, log)
+            }
+            if (lead.hasAddress() && (lead.name.isBlank() || lead.phone.isBlank())) {
+                lead = fromContacts(c, lead, log)
+            }
+
             if (lead.hasAddress() && (lead.city.isBlank() || lead.zip.isBlank())) {
                 val filled = lookUpCity(c, lead, log)
                 if (filled != null) lead = filled
@@ -232,6 +239,55 @@ class CaptureActivity : Activity() {
             if (number.isEmpty() && m.sender.count { it.isDigit() } >= 10) number = m.sender
             if (number.isEmpty()) number = contactNumberByName(c, m.sender).orEmpty()
             return Found("notification", number, m.sender, m.text)
+        }
+
+        /** A customer you've done a job for at this address before. */
+        private fun fromPastJobs(c: Context, lead: Lead, log: MutableList<String>): Lead {
+            val past = Store.get(c).jobs().filter { TextParse.sameStreet(it.invoice.street, lead.street) }
+                .firstOrNull { it.invoice.name.isNotBlank() || it.invoice.phone.isNotBlank() }?.invoice ?: return lead
+            log += "Past job here: ${past.name} ${past.phone}"
+            return lead.copy(name = lead.name.ifBlank { past.name }, phone = lead.phone.ifBlank { past.phone },
+                city = lead.city.ifBlank { past.city }, state = lead.state.ifBlank { past.state }, zip = lead.zip.ifBlank { past.zip })
+        }
+
+        /** A contact saved with this address. */
+        private fun fromContacts(c: Context, lead: Lead, log: MutableList<String>): Lead {
+            if (c.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                log += "Contacts: not allowed"; return lead
+            }
+            val key = TextParse.searchKey(lead.street) ?: return lead
+            return runCatching {
+                val postal = ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_URI
+                c.contentResolver.query(postal, arrayOf(
+                    ContactsContract.CommonDataKinds.StructuredPostal.CONTACT_ID,
+                    ContactsContract.CommonDataKinds.StructuredPostal.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.StructuredPostal.FORMATTED_ADDRESS,
+                    ContactsContract.CommonDataKinds.StructuredPostal.CITY,
+                    ContactsContract.CommonDataKinds.StructuredPostal.REGION,
+                    ContactsContract.CommonDataKinds.StructuredPostal.POSTCODE),
+                    "${ContactsContract.CommonDataKinds.StructuredPostal.FORMATTED_ADDRESS} LIKE ?", arrayOf("%${key.first}%"), null,
+                )?.use { cur ->
+                    while (cur.moveToNext()) {
+                        val address = cur.getString(2) ?: continue
+                        if (!TextParse.mentions(address, lead.street)) continue
+                        val id = cur.getLong(0)
+                        val number = c.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                            "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID}=?", arrayOf(id.toString()), null,
+                        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+                        log += "Contact with this address: ${cur.getString(1)}"
+                        return@runCatching lead.copy(
+                            name = lead.name.ifBlank { cur.getString(1).orEmpty() },
+                            phone = lead.phone.ifBlank { number?.let(TextParse::formatPhone).orEmpty() },
+                            city = lead.city.ifBlank { cur.getString(3).orEmpty() },
+                            state = lead.state.ifBlank { cur.getString(4).orEmpty() },
+                            zip = lead.zip.ifBlank { cur.getString(5).orEmpty() },
+                        )
+                    }
+                    log += "Contacts: no one saved with this address"
+                    lead
+                } ?: lead
+            }.getOrElse { log += "Contacts: couldn't read (${it.message})"; lead }
         }
 
         /** City, state and zip for a street, from Geoapify (needs internet), nearest to where you are. */

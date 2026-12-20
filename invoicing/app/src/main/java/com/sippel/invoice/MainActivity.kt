@@ -314,6 +314,18 @@ class MainActivity : Activity() {
         header("Customer")
         val name = field("Name", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_PERSON_NAME, inv.name)
         val phone = field("Phone", InputType.TYPE_CLASS_PHONE, inv.phone)
+        if (inv.name.isBlank() || inv.phone.isBlank()) {
+            col.addView(button("👤 Pick the customer from contacts", filled = false) {
+                pickedContact = { n, p ->
+                    if (n.isNotBlank()) name.setText(n)
+                    if (p.isNotBlank()) phone.setText(p)
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(Intent.ACTION_PICK, android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI), REQ_CONTACT)
+                } catch (e: ActivityNotFoundException) { toast("No contacts app") }
+            }, lp(top = 4))
+        }
         val street = field("Street", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS, inv.street)
         val r = hrow()
         val city = field("City", InputType.TYPE_TEXT_FLAG_CAP_WORDS, inv.city, r, 2f)
@@ -861,6 +873,21 @@ class MainActivity : Activity() {
         requestPermissions(wanted.toTypedArray(), REQ_PERMS)
     }
 
+    private var pickedContact: ((String, String) -> Unit)? = null
+
+    @Deprecated("Contact picker result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (requestCode != REQ_CONTACT || resultCode != RESULT_OK || uri == null) return
+        runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use {
+                if (it.moveToFirst()) pickedContact?.invoke(it.getString(0).orEmpty(), TextParse.formatPhone(it.getString(1).orEmpty()))
+            }
+        }.onFailure { toast("Couldn't read that contact") }
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val f = afterPermissions
@@ -1003,6 +1030,7 @@ class MainActivity : Activity() {
     companion object {
         const val EXTRA_JOB = "job"
         private const val REQ_PERMS = 1
+        private const val REQ_CONTACT = 2
 
         const val SETUP_STEPS = "One-time setup, easiest on a computer:\n" +
             "1. Go to sheets.new and name the sheet (e.g. Sippel Plumbing).\n" +
