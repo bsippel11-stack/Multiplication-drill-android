@@ -134,8 +134,8 @@ fun newId(): String = UUID.randomUUID().toString().substring(0, 13)
 data class Job(
     override val id: String = newId(),
     val created: Long = System.currentTimeMillis(),
-    /** Invoice number (#1001…), given when the job is made; 0 = not given yet. */
-    val number: Int = 0,
+    /** Invoice number: the day it was made and which job of that day, "12202026-01". */
+    val number: String = "",
     val invoice: Invoice = Invoice(),
     /** When the PDF was last made; 0 = not yet. */
     val pdfAt: Long = 0,
@@ -153,7 +153,7 @@ data class Job(
     override val uploaded: Long = 0,
 ) : Record {
     /** "#1001 Tim Sughroue" */
-    fun title(): String = listOfNotNull(number.takeIf { it > 0 }?.let { "#$it" }, invoice.name.trim().ifEmpty { null })
+    fun title(): String = listOfNotNull(number.takeIf { it.isNotEmpty() }?.let { "#$it" }, invoice.name.trim().ifEmpty { null })
         .joinToString(" ").ifEmpty { "New job" }
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("created", created).put("number", number)
@@ -164,7 +164,7 @@ data class Job(
 
     companion object {
         fun fromJson(o: JSONObject) = Job(
-            o.getString("id"), o.optLong("created"), o.optInt("number"), Invoice.fromJson(o.optJSONObject("invoice") ?: JSONObject()),
+            o.getString("id"), o.optLong("created"), o.optString("number"), Invoice.fromJson(o.optJSONObject("invoice") ?: JSONObject()),
             o.optLong("pdfAt"), o.optString("pdfName"), o.optString("pdfUri"), o.optString("driveLink"),
             o.optBoolean("milesFromTrips", true), o.optDouble("lat", 0.0), o.optDouble("lon", 0.0),
             o.optLong("updated"), o.optLong("uploaded"),

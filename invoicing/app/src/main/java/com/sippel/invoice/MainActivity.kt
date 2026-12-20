@@ -781,8 +781,7 @@ class MainActivity : Activity() {
         header("On every invoice")
         val payable = field("Make checks payable to", InputType.TYPE_TEXT_FLAG_CAP_WORDS, settings.payableTo)
         val address = field("Address", InputType.TYPE_TEXT_FLAG_CAP_WORDS, settings.payableAddress)
-        col.addView(label("Next invoice number (to carry on from your old numbers)", 13f), lp(top = 6))
-        val nextNumber = field("Next invoice number", InputType.TYPE_CLASS_NUMBER, store.nextNumber().toString())
+
 
         header("Standard items (one per line)")
         val items = field("Items", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
@@ -883,7 +882,6 @@ class MainActivity : Activity() {
 
         leaving = {
             settings.payableTo = payable.text.toString().trim().ifEmpty { settings.payableTo }
-            nextNumber.text.toString().toIntOrNull()?.takeIf { it != store.nextNumber() }?.let(store::setNextNumber)
             settings.payableAddress = address.text.toString().trim().ifEmpty { settings.payableAddress }
             settings.sheetUrl = url.text.toString()
             settings.standardItems = items.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }

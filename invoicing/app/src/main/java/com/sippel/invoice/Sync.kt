@@ -95,7 +95,8 @@ object Sync {
                     val inv = r.invoice
                     o.put("tab", "Invoices").put("values", JSONObject()
                         .put("Date", dateOf(r.pdfAt))
-                        .put("Number", r.number)
+                        // The ' keeps the sheet from turning it into a number.
+                        .put("Number", "'" + r.number)
                         .put("Type", inv.kind)
                         .put("Customer", inv.name.trim())
                         .put("Phone", inv.phone.trim())

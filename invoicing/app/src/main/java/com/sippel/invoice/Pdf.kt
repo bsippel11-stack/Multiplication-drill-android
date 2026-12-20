@@ -29,15 +29,15 @@ object Pdf {
     private const val ROW = 28.35f
     private const val GRAY = 0xFFEEEEEE.toInt()
 
-    /** "01.07.26_Tim_Sughroue_Invoice_1001.pdf" */
-    fun fileName(inv: Invoice, at: Long, number: Int): String {
+    /** "01.07.26_Tim_Sughroue_Invoice_01072026-01.pdf" */
+    fun fileName(inv: Invoice, at: Long, number: String): String {
         val date = SimpleDateFormat("MM.dd.yy", Locale.US).format(Date(at))
         val who = inv.name.trim().replace(Regex("[^A-Za-z0-9 .'-]"), "").trim()
             .split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString("_").ifEmpty { "Customer" }
-        return "${date}_${who}_${inv.kind}" + (if (number > 0) "_$number" else "") + ".pdf"
+        return "${date}_${who}_${inv.kind}" + (if (number.isNotEmpty()) "_$number" else "") + ".pdf"
     }
 
-    fun write(out: OutputStream, inv: Invoice, number: Int, at: Long, payableTo: String, payableAddress: String, logo: Bitmap?) {
+    fun write(out: OutputStream, inv: Invoice, number: String, at: Long, payableTo: String, payableAddress: String, logo: Bitmap?) {
         val doc = PdfDocument()
         try {
             val page = doc.startPage(PdfDocument.PageInfo.Builder(WIDTH, HEIGHT, 1).create())
@@ -50,7 +50,7 @@ object Pdf {
     }
 
     /** Draws one page in PDF points (1/72 inch). Also used to preview and test. */
-    fun draw(c: Canvas, inv: Invoice, number: Int, at: Long, payableTo: String, payableAddress: String, logo: Bitmap?) {
+    fun draw(c: Canvas, inv: Invoice, number: String, at: Long, payableTo: String, payableAddress: String, logo: Bitmap?) {
         c.drawColor(Color.WHITE)
         val roman = paint(12f, false)
         val bold = paint(12f, true)
@@ -65,10 +65,10 @@ object Pdf {
         c.drawText("${inv.kind} for:", 79.2f, 212.0f, bold)
         // Number and date on the right, level with the customer block.
         val infoLabel = 452f
-        if (number > 0) {
+        if (number.isNotEmpty()) {
             val l = "${inv.kind} #:"
             c.drawText(l, infoLabel - bold.measureText(l), 212.0f, bold)
-            c.drawText(number.toString(), infoLabel + 6f, 212.0f, bold)
+            c.drawText(number, infoLabel + 6f, 212.0f, bold)
         }
         c.drawText("Date:", infoLabel - roman.measureText("Date:"), 231.8f, roman)
         c.drawText(SimpleDateFormat("MM/dd/yyyy", Locale.US).format(Date(at)), infoLabel + 6f, 231.8f, roman)

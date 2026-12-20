@@ -42,7 +42,7 @@ class PdfTest {
         val bmp = Bitmap.createBitmap((Pdf.WIDTH * scale).toInt(), (Pdf.HEIGHT * scale).toInt(), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.scale(scale, scale)
-        Pdf.draw(canvas, inv, 1001, java.util.GregorianCalendar(2026, 0, 7).timeInMillis, "Brett Sippel", "890 Broadway Ave, Village of Lakewood, IL 60014", logo)
+        Pdf.draw(canvas, inv, "01072026-01", java.util.GregorianCalendar(2026, 0, 7).timeInMillis, "Brett Sippel", "890 Broadway Ave, Village of Lakewood, IL 60014", logo)
         val dir = File("build/pdf-preview").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         assertEquals(1224, bmp.width)

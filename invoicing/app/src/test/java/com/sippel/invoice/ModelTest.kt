@@ -61,8 +61,8 @@ class ModelTest {
 
     @Test fun fileNameLikeTheWebsite() {
         val at = java.util.GregorianCalendar(2026, 0, 7).timeInMillis
-        assertEquals("01.07.26_Tim_Sughroue_Invoice_1001.pdf", Pdf.fileName(sample, at, 1001))
-        assertEquals("01.07.26_Customer_Quote.pdf", Pdf.fileName(sample.copy(name = "", kind = "Quote"), at, 0))
+        assertEquals("01.07.26_Tim_Sughroue_Invoice_01072026-01.pdf", Pdf.fileName(sample, at, "01072026-01"))
+        assertEquals("01.07.26_Customer_Quote.pdf", Pdf.fileName(sample.copy(name = "", kind = "Quote"), at, ""))
     }
 
     @Test fun storeKeepsDataAndKnowsWhatToUpload() {
@@ -91,25 +91,24 @@ class ModelTest {
         f.delete()
     }
 
-    @Test fun invoiceNumbers() {
+    @Test fun invoiceNumbersByDay() {
         val f = File.createTempFile("data", ".json").also { it.delete() }
         val s = Store.at(f)
-        assertEquals(1001, s.create(Job(invoice = sample)).number)
-        assertEquals(1002, s.create(Job(invoice = sample)).number)
-        assertEquals(1003, Store.at(f).nextNumber())
-        s.setNextNumber(2500)
-        assertEquals(2500, s.create(Job()).number)
-        s.setNextNumber(5) // never goes back below a used number
-        assertEquals(2501, s.nextNumber())
-        assertEquals("#1001 Tim Sughroue", s.jobs().first { it.number == 1001 }.title())
-        // Jobs saved before numbering get numbers in the order they were made.
+        val dec20 = java.util.GregorianCalendar(2026, 11, 20, 9, 0).timeInMillis
+        val jan7 = java.util.GregorianCalendar(2027, 0, 7, 9, 0).timeInMillis
+        assertEquals("12202026-01", s.create(Job(created = dec20, invoice = sample)).number)
+        assertEquals("12202026-02", s.create(Job(created = dec20 + 3600_000)).number)
+        assertEquals("01072027-01", s.create(Job(created = jan7)).number)
+        assertEquals("12202026-03", Store.at(f).create(Job(created = dec20 + 7200_000)).number)
+        assertEquals("#12202026-01 Tim Sughroue", s.jobs().first { it.number == "12202026-01" }.title())
+        // Jobs saved before day numbers (or with the old #1001 numbers) get them, in order.
         val old = File.createTempFile("old", ".json")
-        val a = Job(created = 1, invoice = sample); val b = Job(created = 2)
-        old.writeText(org.json.JSONObject().put("jobs", org.json.JSONArray(listOf(b.toJson().put("number", 0), a.toJson().put("number", 0)))).toString())
+        val a = Job(created = dec20, invoice = sample); val b = Job(created = dec20 + 60_000)
+        old.writeText(org.json.JSONObject().put("jobs", org.json.JSONArray(listOf(
+            b.toJson().put("number", 1002), a.toJson().remove("number").let { a.toJson().put("number", "") }))).toString())
         val migrated = Store.at(old)
-        assertEquals(1001, migrated.job(a.id)!!.number)
-        assertEquals(1002, migrated.job(b.id)!!.number)
-        assertEquals(1003, migrated.nextNumber())
+        assertEquals("12202026-01", migrated.job(a.id)!!.number)
+        assertEquals("12202026-02", migrated.job(b.id)!!.number)
         f.delete(); old.delete()
     }
 
@@ -126,7 +125,7 @@ class ModelTest {
     @Test fun sheetPayload() {
         Sync.encode = { java.util.Base64.getEncoder().encodeToString(it) }
         val pdf = File.createTempFile("pdf", ".pdf").apply { writeBytes("%PDF".toByteArray()) }
-        val job = Job(number = 1007, invoice = sample.copy(paid = true, mileage = "12.5",
+        val job = Job(number = "12202026-07", invoice = sample.copy(paid = true, mileage = "12.5",
             items = listOf(Item("Toilet install", "450"), Item("Toilet install", "350"))), pdfAt = 1, pdfName = "a.pdf")
         val gas = LogEntry(kind = "GAS", date = "2026-12-01", values = mapOf("total" to "52.10", "gallons" to "15", "station" to "Shell"))
         val o = Sync.payload(listOf(job, gas, Trip(label = "Errand", miles = 3.14159, end = 1)), listOf("Gas" to "old")) { pdf }
@@ -139,7 +138,7 @@ class ModelTest {
         assertEquals(800.0, v.getDouble("Total"), 0.0)
         assertEquals(12.5, v.getDouble("Miles"), 0.0)
         assertEquals("Yes", v.getString("Paid in full"))
-        assertEquals(1007, v.getInt("Number"))
+        assertEquals("'12202026-07", v.getString("Number"))
         val g = rows.getJSONObject(1)
         assertEquals("Gas", g.getString("tab"))
         assertEquals(52.1, g.getJSONObject("values").getDouble("Total"), 0.0)

@@ -14,8 +14,6 @@ class Store private constructor(private val file: File) {
     private var jobs = mutableListOf<Job>()
     private var trips = mutableListOf<Trip>()
     private var logs = mutableListOf<LogEntry>()
-    /** The next invoice number to give out. */
-    private var next = FIRST_NUMBER
     /** Rows to take out of the sheet: (tab, id). */
     private var deleted = mutableListOf<Pair<String, String>>()
 
@@ -28,19 +26,18 @@ class Store private constructor(private val file: File) {
     @Synchronized fun trip(id: String): Trip? = trips.firstOrNull { it.id == id }
     @Synchronized fun log(id: String): LogEntry? = logs.firstOrNull { it.id == id }
 
-    /** Saves a new job with the next invoice number. */
+    /** Saves a new job with the next number for its day. */
     @Synchronized fun create(job: Job): Job {
-        val numbered = job.copy(number = next++)
+        val numbered = job.copy(number = numberFor(job.created))
         put(numbered)
         return numbered
     }
 
-    @Synchronized fun nextNumber(): Int = next
-
-    /** Where numbering carries on from (never below a number already used). */
-    @Synchronized fun setNextNumber(n: Int) {
-        next = maxOf(n, (jobs.maxOfOrNull { it.number } ?: 0) + 1)
-        save()
+    /** "12202026-01" for the first job on Dec 20 2026, "-02" for the second… */
+    private fun numberFor(created: Long): String {
+        val day = java.text.SimpleDateFormat("MMddyyyy", java.util.Locale.US).format(java.util.Date(created))
+        val used = jobs.mapNotNull { j -> j.number.takeIf { it.startsWith("$day-") }?.substringAfter('-')?.toIntOrNull() }
+        return "%s-%02d".format(day, (used.maxOrNull() ?: 0) + 1)
     }
 
     @Synchronized fun put(job: Job) { jobs.removeAll { it.id == job.id }; jobs += job; save() }
@@ -116,14 +113,14 @@ class Store private constructor(private val file: File) {
             trips = list("trips", Trip::fromJson)
             logs = list("logs", LogEntry::fromJson)
             deleted = list("deleted") { it.getString("tab") to it.getString("id") }
-            next = o.optInt("next", FIRST_NUMBER)
-            // Jobs from before numbering: number them in the order they were made.
-            if (jobs.any { it.number == 0 }) {
-                next = maxOf(next, (jobs.maxOfOrNull { it.number } ?: 0) + 1)
-                val numbered = jobs.filter { it.number == 0 }.sortedBy { it.created }
-                    .associate { it.id to next++ }
-                jobs = jobs.map { j -> numbered[j.id]?.let { j.copy(number = it, updated = maxOf(j.updated, j.uploaded + 1)) } ?: j }
-                    .toMutableList()
+            // Jobs from before day numbers: number them by day, in the order they were made.
+            val old = jobs.filter { !NUMBER.matches(it.number) }.sortedBy { it.created }
+            if (old.isNotEmpty()) {
+                for (j in old) {
+                    val n = numberFor(j.created)
+                    jobs = jobs.map { if (it.id == j.id) it.copy(number = n, updated = maxOf(it.updated, it.uploaded + 1)) else it }
+                        .toMutableList()
+                }
                 save()
             }
         }
@@ -134,7 +131,6 @@ class Store private constructor(private val file: File) {
             .put("jobs", JSONArray(jobs.map { it.toJson() }))
             .put("trips", JSONArray(trips.map { it.toJson() }))
             .put("logs", JSONArray(logs.map { it.toJson() }))
-            .put("next", next)
             .put("deleted", JSONArray(deleted.map { JSONObject().put("tab", it.first).put("id", it.second) }))
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(o.toString())
@@ -146,7 +142,7 @@ class Store private constructor(private val file: File) {
         fun get(context: Context): Store = instance ?: synchronized(this) {
             instance ?: Store(File(context.applicationContext.filesDir, "data.json")).also { instance = it }
         }
-        const val FIRST_NUMBER = 1001
+        private val NUMBER = Regex("\\d{8}-\\d{2,}")
         /** For tests. */
         fun at(file: File) = Store(file)
     }
