@@ -10,3 +10,9 @@
 # Keep real class names and line numbers, so error reports (Copy details) are readable.
 -dontobfuscate
 -keepattributes SourceFile,LineNumberTable
+
+# The Claude SDK's JSON reader (jackson-module-kotlin) asks Kotlin reflection about every model class it reads,
+# which needs each class's @kotlin.Metadata. R8 keeps that annotation only on classes a rule matches, and the SDK's
+# own rules miss classes like ServerToolUseBlock$Name (a web search answer), so the phone build crashed with
+# "KotlinReflectionInternalError: Unresolved class". Match them all; unused ones can still be removed.
+-keep,allowshrinking,allowoptimization class com.anthropic.**

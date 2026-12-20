@@ -62,6 +62,7 @@ class PriceActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Problems.install(this)
         title = TextView(this).apply { textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(brand) }
         info = TextView(this).apply { textSize = 15f; setPadding(0, dp(4), 0, dp(4)) }
         buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -263,7 +264,10 @@ class PriceActivity : Activity() {
                         PartFinder.lastReport += "error outside the search: ${e.javaClass.name}: ${e.message}\n" +
                             e.stackTrace.take(10).joinToString("") { "    at $it\n" }
                     }
-                    val report = PartFinder.lastReport
+                    val failure = r.exceptionOrNull()
+                    val report = Problems.report("Parts › Find a new part (Claude search: \"$said\")",
+                        failure?.cause ?: failure, what = if (failure == null) why else null, extra = PartFinder.lastReport)
+                    Problems.save(this, report)
                     getSharedPreferences("claude", MODE_PRIVATE).edit().putString("last", report).apply()
                     AlertDialog.Builder(this).setTitle("No luck").setMessage(why)
                         .setPositiveButton("Search the store myself") { _, _ ->

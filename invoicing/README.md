@@ -65,3 +65,7 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 ## v2.23: service call and customer calendar invite
 - Making a quote PDF without a service call line asks "Add a service call to the quote?" (filled in with the last price charged; "Service call" is also on the ▾ standard items list).
 - Sending a quote (or invoice) with a visit still to come attaches a plain calendar invite (.ics: time, address, quote number, no prices) and says the time in the message.
+
+## v2.24: Claude search fix and problem reports
+- Fixed: Claude part search crashed on the phone (`KotlinReflectionInternalError ... ServerToolUseBlock$Name`). R8 removed Kotlin metadata from the SDK's classes. `proguard-rules.pro` now matches all `com.anthropic.**` classes.
+- Problem reports (`Problems.kt`): crashes and errors are saved with WHERE / WHAT / WHY (likely) / STEPS / STACK. A crash shows a Copy details pop-up on the next start, error dialogs have Copy details, and Settings › Problem reports keeps the last 5. See the repo's CLAUDE.md for the rule that every app gets this.

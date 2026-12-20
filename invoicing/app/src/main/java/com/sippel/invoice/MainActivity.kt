@@ -78,6 +78,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Problems.install(this)
         scroll = ScrollView(this).apply { isFillViewport = true }
         // Settings sits pinned at the bottom of the home screen.
         footer = LinearLayout(this).apply {
@@ -104,6 +105,13 @@ class MainActivity : Activity() {
         io.execute { runCatching { CaptureActivity.locatePastJobs(this) } }
         val job = intent.getStringExtra(EXTRA_JOB)
         if (job != null) { show({ home() }, root = true); show({ jobScreen(job) }) } else show({ home() }, root = true)
+        Problems.takeCrash(this)?.let { r ->
+            AlertDialog.Builder(this).setTitle("The app closed unexpectedly last time")
+                .setMessage(r.lineSequence().filter { it.startsWith("WHERE") || it.startsWith("WHAT") || it.startsWith("WHY") }
+                    .joinToString("\n\n") + "\n\nCopy the details and paste them to Claude to get it fixed.")
+                .setPositiveButton("Copy details") { _, _ -> Problems.copy(this, r) }
+                .setNegativeButton("Close", null).show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -167,6 +175,7 @@ class MainActivity : Activity() {
         }
         scroll.removeAllViews()
         scroll.addView(col)
+        Problems.step("screen: ${title ?: "home"}")
         if (title == null) return
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         col.addView(bar)
@@ -574,8 +583,7 @@ class MainActivity : Activity() {
                 refresh()
                 scroll.post { scroll.smoothScrollTo(0, result.bottom) }
             } catch (e: Exception) {
-                AlertDialog.Builder(this).setTitle("Couldn't make the PDF")
-                    .setMessage(e.message ?: e.toString()).setPositiveButton("OK", null).show()
+                Problems.show(this, "Couldn't make the PDF", "Job screen › Make $kind PDF", e)
             } finally {
                 make.isEnabled = true
             }
@@ -964,7 +972,10 @@ class MainActivity : Activity() {
         val uri = Uri.parse(job.pdfUri)
         // A visit still to come: send a calendar invite along with it, and say the time in the text too.
         val invite = if (job.visitAt > System.currentTimeMillis())
-            runCatching { saveInvite(job) }.onFailure { toast("Couldn't make the calendar invite: ${it.message}") }.getOrNull() else null
+            runCatching { saveInvite(job) }.onFailure {
+                Problems.save(this, Problems.report("Send to customer › calendar invite", it))
+                toast("Couldn't make the calendar invite (details in Settings › Problem reports): ${it.message}")
+            }.getOrNull() else null
         val visitText = if (invite != null) " I'll see you ${SimpleDateFormat("EEEE, MMM d 'at' h:mm a", Locale.US).format(Date(job.visitAt))}" +
             " (the calendar invite adds it to your calendar)." else ""
         val intent = (if (invite == null) Intent(Intent.ACTION_SEND).apply {
@@ -1346,6 +1357,20 @@ class MainActivity : Activity() {
                 toast("Copied. You can paste it to Claude.")
             }, lp(top = 4))
         }
+
+        header("Problem reports")
+        col.addView(label("When something goes wrong, the app writes down where, what and the likely why. " +
+            "Copy one and paste it to Claude to get it fixed.", 13f))
+        val problems = Problems.all(this)
+        if (problems.isEmpty()) col.addView(label("No problems recorded.", 14f))
+        problems.forEachIndexed { i, r ->
+            val head = r.lineSequence().firstOrNull { it.startsWith("WHERE") }.orEmpty().removePrefix("WHERE: ")
+            val whenLine = r.lineSequence().firstOrNull { it.startsWith("when:") }.orEmpty().removePrefix("when: ").take(19)
+            col.addView(button("📋 Copy: $whenLine · $head", filled = false) { Problems.copy(this, r) }, lp(top = if (i == 0) 4 else 2))
+        }
+        if (problems.isNotEmpty()) col.addView(button("Clear problem reports", filled = false) {
+            Problems.clear(this); leaving?.invoke(); leaving = null; settingsScreen()
+        }, lp(top = 6))
 
         header("Home (trips end when you get here)")
         val home = label("${"%.5f".format(settings.homeLat)}, ${"%.5f".format(settings.homeLon)}" +

@@ -28,6 +28,7 @@ class CaptureActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Problems.install(this)
         setContentView(TextView(this).apply {
             text = "Starting the job…"
             textSize = 18f

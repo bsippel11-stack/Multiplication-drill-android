@@ -55,9 +55,19 @@ class PartFinderTest {
         assertNull(PartFinder.parse("no json here"))
     }
 
-    private fun message(stop: String, text: String) = JSONObject()
+    /** A real-shaped answer; [searched] adds the web search blocks (server_tool_use + results) a real search returns. */
+    private fun message(stop: String, text: String, searched: Boolean = false) = JSONObject()
         .put("id", "msg_1").put("type", "message").put("role", "assistant").put("model", "claude-haiku-5-5")
-        .put("content", org.json.JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+        .put("content", org.json.JSONArray().put(JSONObject().put("type", "text").put("text", text)).apply {
+            if (searched) {
+                put(JSONObject().put("type", "server_tool_use").put("id", "srvtoolu_1").put("name", "web_search")
+                    .put("input", JSONObject().put("query", "kohler toilet")))
+                put(JSONObject().put("type", "web_search_tool_result").put("tool_use_id", "srvtoolu_1")
+                    .put("content", org.json.JSONArray().put(JSONObject().put("type", "web_search_result")
+                        .put("url", "https://www.homedepot.com/p/1").put("title", "Kohler").put("encrypted_content", "abc")
+                        .put("page_age", JSONObject.NULL))))
+            }
+        })
         .put("stop_reason", stop).put("stop_sequence", JSONObject.NULL)
         .put("usage", JSONObject().put("input_tokens", 10).put("output_tokens", 5))
         .toString()
@@ -67,7 +77,7 @@ class PartFinderTest {
         val bodies = mutableListOf<JSONObject>()
         Fake { raw ->
             bodies += JSONObject(raw)
-            200 to (if (bodies.size == 1) message("pause_turn", "Searching…")
+            200 to (if (bodies.size == 1) message("pause_turn", "Searching…", searched = true)
             else message("end_turn", """{"name": "Kohler Highline", "store": "Home Depot", "url": "https://www.homedepot.com/p/9", "price": 199, "note": "Lowest price."}"""))
         }.use { server ->
             val pick = PartFinder.find("sk-ant-test", PartFinder.HAIKU, "cheapest kohler toilet at home depot",
@@ -86,7 +96,7 @@ class PartFinderTest {
             assertEquals(2, msgs.length())
             assertEquals("assistant", msgs.getJSONObject(1).getString("role"))
             val report = PartFinder.lastReport
-            assertTrue(report, "stop_reason=pause_turn" in report && "answer 2 (resumed)" in report && "picked: name=\"Kohler Highline\"" in report)
+            assertTrue(report, "stop_reason=pause_turn" in report && "answer 2 (resumed)" in report && "block: server_tool_use" in report && "picked: name=\"Kohler Highline\"" in report)
         }
     }
 

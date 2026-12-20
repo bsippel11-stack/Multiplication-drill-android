@@ -28,7 +28,7 @@ object PartFinder {
     /** What Claude found. [price] is from the search results, so it can be out of date. */
     data class Pick(val name: String, val shop: Parts.Shop?, val url: String, val price: Double?, val note: String)
 
-    class Failed(message: String) : Exception(message)
+    class Failed(message: String, cause: Throwable? = null) : Exception(message, cause)
 
     const val HAIKU = "claude-haiku-5-5"
     const val SONNET = "claude-sonnet-5-5"
@@ -79,7 +79,7 @@ If you can't find it, give "url": "" and say why in "note".
             }
             note("result: $msg")
             lastReport = log.toString()
-            throw Failed(msg)
+            throw Failed(msg, e)
         }
         val client = try {
             AnthropicOkHttpClient.builder()

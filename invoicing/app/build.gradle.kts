@@ -11,8 +11,8 @@ android {
         applicationId = "com.sippel.invoice"
         minSdk = 29
         targetSdk = 35
-        versionCode = 25
-        versionName = "2.23"
+        versionCode = 26
+        versionName = "2.24"
     }
     signingConfigs {
         // The repo's shared key, so new builds install over old ones.
@@ -38,7 +38,7 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
     // The Claude SDK's libraries carry duplicate license/module files.
     packaging {
-        resources.excludes += setOf("META-INF/*.md", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/versions/**", "META-INF/*.kotlin_module")
+        resources.excludes += setOf("META-INF/*.md", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/versions/**")
     }
     kotlinOptions {
         jvmTarget = "17"
