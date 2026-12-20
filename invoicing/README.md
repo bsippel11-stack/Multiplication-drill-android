@@ -1,16 +1,36 @@
-# Sippel Invoice
+# Sippel Plumbing (invoice app)
 
-Android version of the invoicing tool at sippelplumbing.com/invoicing-tool/.
+Android app for the plumbing business. Works without internet; copies everything to a Google
+Sheet when there's a connection.
 
-- Same form as the web page: Quote/Invoice, customer, job description, payment, four items with
-  prices, total, expenses, mileage.
-- **Make PDF** sends the form to `topdf.php` exactly like the web page, so the Google Sheet still
-  updates. The PDF that comes back is saved to **Downloads › Sippel Invoices** on the phone, then
-  **Send to customer** opens the share sheet (Messages, Gmail, …) with the PDF attached.
-- **Use my location** fills in the street, city, state and zip and the one-way mileage to the shop
-  (Geoapify, the same service the web page uses).
-- Fixes over the web page: the total keeps cents (the web page dropped them) and mileage comes
-  back in miles (a stray character in the web page's request made it meters).
-- The form is kept as a draft if you leave the app; **Clear form** starts over.
+## Jobs and invoices
+- **Tap an address in a text** and pick *Sippel Plumbing* (or share / select the text's words to
+  it). The app finds the text it came from, takes the sender's number and name (from contacts, or
+  how they signed it, e.g. "this is Tim"), saves a new job, starts **Google Maps navigation**, and
+  starts **counting miles** until you're back home at 890 Broadway Ave, so supply-house and
+  hardware-store runs count too. A notification shows the miles and has *End trip*.
+  Starting another job while a trip is going ends the first trip there (its miles go to the first job).
+- The job's form is the invoice: Quote/Invoice, customer, lines of work, total, payment,
+  **Paid in full** (prints PAID IN FULL), notes, expenses, mileage (fills in from the trips).
+- **▾ on a line** picks a standard item (Water heater, Sump pump, Garbage disposal, Toilet install,
+  Toilet repair, Sink repair, Sink install; edit the list in Settings) and fills in the last price
+  charged. A second of the same item fills in the last price for *another one* (a second toilet
+  is usually cheaper). Changed prices are remembered when the PDF is made.
+- The same item on two lines prints as one line: "Toilet install (Qty 2)" with the prices added.
+- **Make PDF** draws the PDF on the phone, laid out like the website's
+  (`01.07.26_Tim_Sughroue_Invoice.pdf`), saves it to Downloads › Sippel Invoices, and
+  **Send to customer** shares it.
+
+## Gas, car repairs, trips
+Home has *Log gas*, *Car repair* and *Start a trip* (an errand without a job); *Trips, gas &
+repairs* lists them (tap to edit) with this month's miles and gas.
+
+## Google Sheet
+`app/src/main/assets/sheet-script.gs` goes in a new Google Sheet (Extensions › Apps Script),
+deployed as a Web app (Execute as: Me, Who has access: Anyone). Its link goes in the app's
+Settings. Tabs **Invoices, Trips, Gas, Car repairs** are made as needed; rows are updated by ID,
+never duplicated; invoice PDFs are saved in a Drive folder "Sippel Invoices" and linked. Uploads
+wait for internet (WorkManager), even with the app closed. The app no longer uses `topdf.php`.
 
 Build: `./gradlew testDebugUnitTest assembleDebug` (needs `local.properties` with `sdk.dir`).
+Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/screenshots` by the tests.

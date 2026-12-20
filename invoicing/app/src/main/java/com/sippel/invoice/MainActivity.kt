@@ -3,10 +3,14 @@ package com.sippel.invoice
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DatePickerDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -25,364 +29,492 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-import android.view.WindowManager
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.io.File
+import java.util.Calendar
 import java.util.concurrent.Executors
 import java.util.function.Consumer
 
 /**
- * One screen: the same form as sippelplumbing.com/invoicing-tool/. "Make PDF" sends it to
- * topdf.php exactly as the web page does (so the Google Sheet still updates), saves the PDF the
- * server returns to Downloads, and offers to send it to the customer.
+ * Home (trip going now, upload status, jobs), a job's invoice/quote form, the gas and car-repair
+ * log, trips, and settings. Everything is saved on the phone first; [Sync] copies it to the
+ * Google Sheet when there's internet.
  */
 class MainActivity : Activity() {
 
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private val prefs by lazy { getSharedPreferences("invoice", MODE_PRIVATE) }
+    private val store by lazy { Store.get(this) }
+    private val settings by lazy { Settings(this) }
 
     private val brand = Color.rgb(0x1D, 0x4E, 0x89)
     private val accent = Color.rgb(0x2E, 0x7D, 0x32)
+    private val soft = Color.argb(0x22, 0x80, 0x80, 0x80)
 
-    private var kind = Invoice.KINDS[1]
-    private var payment = Invoice.PAYMENTS[0]
-    private lateinit var kindButtons: List<Button>
-    private lateinit var payButtons: List<Button>
-    private lateinit var name: EditText
-    private lateinit var phone: EditText
-    private lateinit var street: EditText
-    private lateinit var city: EditText
-    private lateinit var state: EditText
-    private lateinit var zip: EditText
-    private lateinit var job: EditText
-    private lateinit var itemDesc: List<EditText>
-    private lateinit var itemAmt: List<EditText>
-    private lateinit var total: EditText
-    private lateinit var totalNote: TextView
-    private lateinit var expenses: EditText
-    private lateinit var mileage: EditText
-    private lateinit var locStatus: TextView
-    private lateinit var makeButton: Button
-    private lateinit var busy: ProgressBar
-    private lateinit var result: LinearLayout
     private lateinit var scroll: ScrollView
+    private lateinit var col: LinearLayout
 
-    private var lastPdf: Uri? = null
-    private var lastPdfName: String = ""
-    private var locating = false
+    /** Screens to go back to. */
+    private val back = ArrayDeque<() -> Unit>()
+    private var current: () -> Unit = { home() }
+    /** Saves the open form when leaving it (back, another screen, app paused). */
+    private var leaving: (() -> Unit)? = null
+    /** Refreshes the home screen's trip card while it's showing. */
+    private var ticker: Runnable? = null
+    /** What to do once permissions are answered. */
+    private var afterPermissions: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        build()
-        load(prefs.getString("draft", null)?.let { runCatching { Invoice.fromJson(JSONObject(it)) }.getOrNull() } ?: Invoice())
-        lastPdf = prefs.getString("lastPdf", null)?.let(Uri::parse)
-        lastPdfName = prefs.getString("lastPdfName", "") ?: ""
-        if (lastPdf != null && savedInstanceState?.getBoolean("showResult") == true) showResult()
+        scroll = ScrollView(this).apply { isFillViewport = true }
+        setContentView(scroll)
+        Sync.schedule(this)
+        val job = intent.getStringExtra(EXTRA_JOB)
+        if (job != null) { show({ home() }, root = true); show({ jobScreen(job) }) } else show({ home() }, root = true)
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putBoolean("showResult", result.visibility == View.VISIBLE)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(EXTRA_JOB)?.let { id -> show({ jobScreen(id) }) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (leaving == null) current()
     }
 
     override fun onPause() {
         super.onPause()
-        saveDraft()
+        leaving?.invoke()
+        stopTicker()
     }
 
     override fun onDestroy() {
-        io.shutdownNow()
+        io.shutdown()
         super.onDestroy()
     }
 
-    // ---- Layout ----
+    @Deprecated("Back button")
+    override fun onBackPressed() {
+        if (back.isEmpty()) {
+            leaving?.invoke(); leaving = null
+            @Suppress("DEPRECATION") super.onBackPressed()
+        } else goBack()
+    }
 
-    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+    // ---- Navigation ----
 
-    private fun build() {
-        val col = LinearLayout(this).apply {
+    private fun show(screen: () -> Unit, root: Boolean = false) {
+        leaving?.invoke()
+        leaving = null
+        stopTicker()
+        if (root) back.clear() else back.addLast(current)
+        current = screen
+        screen()
+        scroll.scrollTo(0, 0)
+    }
+
+    private fun goBack() {
+        leaving?.invoke()
+        leaving = null
+        stopTicker()
+        current = back.removeLastOrNull() ?: { home() }
+        current()
+        scroll.scrollTo(0, 0)
+    }
+
+    private fun page(title: String, withBack: Boolean = true) {
+        col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(32))
+            setPadding(dp(16), dp(12), dp(16), dp(40))
         }
-        scroll = ScrollView(this).apply { addView(col); isFillViewport = true }
-        setContentView(scroll)
-
-        col.addView(TextView(this).apply {
-            text = "Sippel Invoice"
+        scroll.removeAllViews()
+        scroll.addView(col)
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        col.addView(bar)
+        if (withBack) bar.addView(Button(this).apply {
+            text = "‹"
             textSize = 24f
+            background = null
+            setTextColor(brand)
+            setOnClickListener { goBack() }
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        bar.addView(TextView(this).apply {
+            text = title
+            textSize = 22f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(brand)
-        })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
 
-        kindButtons = segmented(col, Invoice.KINDS) { kind = it; refreshSegments() }
+    // ---- Home ----
 
-        header(col, "Customer")
-        name = field(col, "Name", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_PERSON_NAME)
-        phone = field(col, "Phone", InputType.TYPE_CLASS_PHONE)
-        val loc = Button(this).apply {
-            text = "📍  Use my location (address + mileage)"
-            isAllCaps = false
-            setOnClickListener { useLocation() }
+    private fun home() {
+        page("Sippel Plumbing", withBack = false)
+        (col.getChildAt(0) as LinearLayout).addView(Button(this).apply {
+            text = "⚙"
+            textSize = 22f
+            background = null
+            setOnClickListener { show({ settingsScreen() }) }
+        }, LinearLayout.LayoutParams(dp(52), dp(48)))
+
+        val tripCard = card()
+        col.addView(tripCard, lp(top = 8))
+        fun drawTrip() {
+            tripCard.removeAllViews()
+            val t = TripService.load(this)
+            if (t == null) { tripCard.visibility = View.GONE; return }
+            tripCard.visibility = View.VISIBLE
+            tripCard.addView(label("🚗 ${miles(t.second.miles)} miles · ${t.first.label}", 18f, bold = true))
+            tripCard.addView(label("Since ${timeOf(t.first.start)}. Stops counting when you're back home.", 14f))
+            tripCard.addView(button("End trip now", filled = false) {
+                confirm("End this trip now at ${miles(t.second.miles)} miles?", "End trip") {
+                    TripService.stop(this); main.postDelayed({ if (current === homeRef) home() }, 600)
+                }
+            }, lp(top = 6))
         }
-        col.addView(loc, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        locStatus = TextView(this).apply { textSize = 13f; visibility = View.GONE; setPadding(dp(4), 0, dp(4), dp(4)) }
+        drawTrip()
+        startTicker { drawTrip() }
+
+        val sync = label("", 14f).apply { setPadding(dp(4), dp(10), dp(4), dp(6)) }
+        col.addView(sync)
+        fun drawSync() {
+            val n = store.pending().size + store.deleted().size
+            sync.text = when {
+                settings.sheetUrl.isBlank() -> "☁ Google Sheet not set up yet · tap to set up"
+                n == 0 -> "☁ Everything is in the Google Sheet" + (settings.lastSync.takeIf { it.isNotEmpty() }?.let { " (last upload $it)" } ?: "")
+                else -> "☁ $n waiting to upload (goes up when there's internet) · tap to upload now"
+            }
+        }
+        drawSync()
+        sync.setOnClickListener {
+            if (settings.sheetUrl.isBlank()) { show({ settingsScreen() }); return@setOnClickListener }
+            sync.text = "☁ Uploading…"
+            io.execute {
+                val r = Sync.run(this)
+                main.post {
+                    drawSync()
+                    toast(r.error ?: if (r.sent == 0) "Nothing to upload" else "Uploaded ${r.sent}")
+                }
+            }
+        }
+
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(grid)
+        fun row(vararg b: Pair<String, () -> Unit>) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            grid.addView(r, lp(top = 6))
+            b.forEachIndexed { i, (t, f) ->
+                r.addView(button(t, filled = i == 0 && t.startsWith("+")) { f() },
+                    LinearLayout.LayoutParams(0, dp(56), 1f).apply { if (i > 0) marginStart = dp(6) })
+            }
+        }
+        row("+ New invoice" to {
+            val j = Job(); store.put(j); show({ jobScreen(j.id) })
+        }, "🚗 Start a trip" to { startErrand() })
+        row("⛽ Log gas" to { show({ logScreen(LogKind.GAS, null) }) },
+            "🔧 Car repair" to { show({ logScreen(LogKind.REPAIR, null) }) })
+        col.addView(button("Trips, gas & repairs", filled = false) { show({ historyScreen() }) }, lp(top = 6))
+
+        header("Jobs")
+        val jobs = store.jobs()
+        if (jobs.isEmpty()) {
+            col.addView(label("No jobs yet. Tap an address in a text and pick \"Sippel Plumbing\", or tap + New invoice.", 15f))
+        }
+        for (j in jobs.take(60)) {
+            val inv = j.invoice
+            val c = card()
+            c.addView(label(inv.name.ifBlank { "(no name yet)" }, 17f, bold = true))
+            if (inv.fullAddress().isNotBlank()) c.addView(label(inv.fullAddress(), 14f))
+            val status = buildList {
+                add(dateOf(j.created))
+                add(if (j.pdfAt > 0) "${inv.kind} PDF made" else "not sent yet")
+                if (inv.totalValue().signum() > 0) add(Invoice.dollars(inv.totalValue()))
+                if (inv.mileage.isNotBlank()) add("${inv.mileage} mi")
+                if (inv.paid) add("paid")
+                if (j.pdfAt > 0) add(if (j.pending) "waiting to upload" else "☁")
+            }
+            c.addView(label(status.joinToString(" · "), 13f))
+            c.setOnClickListener { show({ jobScreen(j.id) }) }
+            col.addView(c, lp(top = 8))
+        }
+        homeRef = current
+    }
+
+    private var homeRef: (() -> Unit)? = null
+
+    private fun startTicker(f: () -> Unit) {
+        stopTicker()
+        val r = object : Runnable {
+            override fun run() { f(); main.postDelayed(this, 3000) }
+        }
+        ticker = r
+        main.postDelayed(r, 3000)
+    }
+
+    private fun stopTicker() {
+        ticker?.let(main::removeCallbacks)
+        ticker = null
+    }
+
+    private fun startErrand() {
+        withTrackingPermission {
+            TripService.start(this, "", "Errand", "")
+            toast("Counting miles until you're back home")
+            main.postDelayed({ current() }, 500)
+        }
+    }
+
+    // ---- Job (invoice / quote) ----
+
+    private fun jobScreen(id: String) {
+        val job = store.job(id) ?: run { goBack(); return }
+        var inv = job.invoice
+        page(if (job.pdfAt > 0) inv.kind else "Job")
+
+        var kind = inv.kind
+        var payment = inv.payment
+        lateinit var refresh: () -> Unit
+        val kindButtons = segmented(Invoice.KINDS, { kind }) { kind = it; refresh() }
+
+        header("Customer")
+        val name = field("Name", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_PERSON_NAME, inv.name)
+        val phone = field("Phone", InputType.TYPE_CLASS_PHONE, inv.phone)
+        val street = field("Street", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS, inv.street)
+        val r = hrow()
+        val city = field("City", InputType.TYPE_TEXT_FLAG_CAP_WORDS, inv.city, r, 2f)
+        val state = field("State", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, inv.state, r, 1f)
+        val zip = field("Zip", InputType.TYPE_CLASS_NUMBER, inv.zip, r, 1.3f)
+        val locStatus = label("", 13f).apply { visibility = View.GONE }
+        val br = hrow()
+        br.addView(button("🚗 Navigate", filled = false) {
+            val address = listOf(street.text, city.text, state.text, zip.text).map { it.toString().trim() }
+                .filter { it.isNotEmpty() }.joinToString(", ")
+            if (street.text.isBlank()) { toast("Type the street first"); return@button }
+            withTrackingPermission {
+                TripService.start(this, id, name.text.toString().ifBlank { "Job" }, address)
+                CaptureActivity.navigate(this, address)
+            }
+        }, LinearLayout.LayoutParams(0, dp(52), 1.4f))
+        br.addView(button("📍 I'm here", filled = false) {
+            useLocation(locStatus) { a ->
+                if (a.street.isNotBlank()) street.setText(a.street)
+                if (a.city.isNotBlank()) city.setText(a.city)
+                if (a.state.isNotBlank()) state.setText(a.state)
+                if (a.zip.isNotBlank()) zip.setText(a.zip)
+            }
+        }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
         col.addView(locStatus)
-        street = field(col, "Street", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        col.addView(row, LinearLayout.LayoutParams(-1, -2))
-        city = field(row, "City", InputType.TYPE_TEXT_FLAG_CAP_WORDS, weight = 2f)
-        state = field(row, "State", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, weight = 1f)
-        zip = field(row, "Zip", InputType.TYPE_CLASS_NUMBER, weight = 1.3f)
 
-        header(col, "Job")
-        job = field(col, "Job description", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE).apply {
-            minLines = 3
-            gravity = Gravity.TOP or Gravity.START
-        }
-
-        header(col, "Work and prices")
+        header("Work")
+        val lines = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(lines)
         val descs = mutableListOf<EditText>()
         val amts = mutableListOf<EditText>()
-        repeat(Invoice.ITEMS) { i ->
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            col.addView(r, LinearLayout.LayoutParams(-1, -2))
-            descs += field(r, "Item ${i + 1}", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, weight = 2.6f)
-            amts += field(r, "$", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, weight = 1f)
+        val total = EditText(this)
+        val totalNote = label("", 13f)
+        fun addLine(item: Item) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            lines.addView(row, LinearLayout.LayoutParams(-1, -2))
+            val d = field("What", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, item.description, row, 2.4f)
+            val a = field("$", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, item.amount, row, 1f)
+            row.addView(Button(this).apply {
+                text = "▾"
+                textSize = 18f
+                setOnClickListener { pickItem(d, a, descs) }
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            a.addTextChangedListener(watcher { refresh() })
+            descs += d; amts += a
         }
-        itemDesc = descs
-        itemAmt = amts
-        amts.forEach { it.addTextChangedListener(watcher { refreshTotal() }) }
+        inv.items.forEach(::addLine)
+        col.addView(button("+ Add a line", filled = false) { addLine(Item()) }, lp(top = 4))
+        col.addView(label("Tap ▾ for standard items: fills in the last price you charged (and your price for a second one). " +
+            "The same item on two lines prints as one line with Qty 2.", 13f))
 
-        total = field(col, "Total", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        total.addTextChangedListener(watcher { refreshTotal() })
-        totalNote = TextView(this).apply { textSize = 13f; setPadding(dp(4), 0, dp(4), 0) }
+        col.addView(label("Total", 13f), lp(top = 8))
+        total.apply {
+            hint = "Total"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            textSize = 17f
+            setText(inv.total)
+            addTextChangedListener(watcher { refresh() })
+        }
+        col.addView(total)
         col.addView(totalNote)
 
-        header(col, "Payment")
-        payButtons = segmented(col, Invoice.PAYMENTS) { payment = it; refreshSegments() }
-
-        header(col, "Other")
-        expenses = field(col, "Expenses", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
-        mileage = field(col, "Mileage (one way, miles)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-
-        makeButton = Button(this).apply {
-            textSize = 18f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = rounded(accent)
-            setOnClickListener { make() }
+        header("Payment")
+        val payButtons = segmented(Invoice.PAYMENTS, { payment }) { payment = it; refresh() }
+        val paid = Switch(this).apply {
+            text = "Paid in full (prints PAID IN FULL on it)"
+            textSize = 16f
+            isChecked = inv.paid
         }
-        col.addView(makeButton, LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(24) })
-        busy = ProgressBar(this).apply { visibility = View.GONE; isIndeterminate = true }
-        col.addView(busy, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8) })
+        col.addView(paid, lp(top = 8))
 
-        result = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(2), accent)
+        header("Notes (printed on the PDF)")
+        val notes = field("Notes", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE, inv.notes).apply {
+            minLines = 2; gravity = Gravity.TOP or Gravity.START
+        }
+
+        header("For your records")
+        col.addView(label("Expenses", 13f))
+        val expenses = field("Expenses", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, inv.expenses)
+        col.addView(label("Mileage", 13f), lp(top = 6))
+        val mileage = field("Mileage", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, inv.mileage)
+        val loadedMileage = inv.mileage
+        val tripMiles = store.milesFor(id)
+        col.addView(label(
+            if (tripMiles > 0) "Trips for this job: ${miles(tripMiles)} miles" +
+                (if (!job.milesFromTrips) " (you typed your own)" else "")
+            else "Fills in from the trip when you're back home.", 13f))
+
+        fun read(): Invoice = Invoice(
+            kind = kind, name = name.text.toString(), phone = phone.text.toString(),
+            street = street.text.toString(), city = city.text.toString(), state = state.text.toString(),
+            zip = zip.text.toString(), notes = notes.text.toString(), payment = payment,
+            items = descs.indices.map { Item(descs[it].text.toString(), amts[it].text.toString()) }
+                .let { l -> l.filter { !it.isBlank() }.let { f -> f + List((Invoice.MIN_ITEMS - f.size).coerceAtLeast(0)) { Item() } } },
+            total = total.text.toString(), expenses = expenses.text.toString(),
+            mileage = mileage.text.toString(), paid = paid.isChecked,
+        )
+
+        /** Saves if anything changed; returns the saved job. */
+        fun save(extra: (Job) -> Job = { it }): Job {
+            val now = store.job(id) ?: return job
+            var typed = read()
+            var fromTrips = now.milesFromTrips
+            if (typed.mileage == loadedMileage) typed = typed.copy(mileage = now.invoice.mileage)
+            else fromTrips = typed.mileage.isBlank()
+            val next = extra(now.copy(invoice = typed, milesFromTrips = fromTrips))
+            if (next != now) {
+                val saved = next.copy(updated = System.currentTimeMillis())
+                store.put(saved)
+                if (saved.pdfAt > 0) Sync.schedule(this)
+                return saved
             }
+            return now
         }
-        col.addView(result, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
 
-        col.addView(Button(this).apply {
-            text = "Clear form"
-            isAllCaps = false
-            setOnClickListener { confirmClear() }
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32) })
-    }
-
-    private fun header(parent: LinearLayout, title: String) {
-        parent.addView(TextView(this).apply {
-            text = title
-            textSize = 15f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(brand)
-            setPadding(dp(4), dp(18), 0, dp(2))
-        })
-    }
-
-    private fun field(parent: LinearLayout, hint: String, type: Int, weight: Float = 0f): EditText {
-        val e = EditText(this).apply {
-            this.hint = hint
-            inputType = if (type and InputType.TYPE_MASK_CLASS == 0) InputType.TYPE_CLASS_TEXT or type else type
-            textSize = 17f
-        }
-        val lp = if (weight > 0) LinearLayout.LayoutParams(0, -2, weight) else LinearLayout.LayoutParams(-1, -2)
-        parent.addView(e, lp)
-        return e
-    }
-
-    private fun segmented(parent: LinearLayout, options: List<String>, pick: (String) -> Unit): List<Button> {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        parent.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        return options.map { o ->
-            Button(this).apply {
-                text = o
-                tag = o
-                isAllCaps = false
-                textSize = 16f
-                setOnClickListener { pick(o) }
-                row.addView(this, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(4) })
-            }
-        }
-    }
-
-    private fun rounded(color: Int) = GradientDrawable().apply {
-        cornerRadius = dp(12).toFloat()
-        setColor(color)
-    }
-
-    private fun watcher(f: () -> Unit) = object : TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-        override fun afterTextChanged(s: Editable?) = f()
-    }
-
-    private fun refreshSegments() {
-        for ((buttons, chosen) in listOf(kindButtons to kind, payButtons to payment)) {
-            for (b in buttons) {
-                val on = b.tag == chosen
-                b.background = rounded(if (on) brand else Color.argb(0x22, 0x80, 0x80, 0x80))
-                b.setTextColor(if (on) Color.WHITE else brand)
-            }
-        }
-        makeButton.text = "Make $kind PDF"
-    }
-
-    private fun refreshTotal() {
-        val inv = current()
-        val sum = Invoice.plain(inv.itemsTotal())
-        total.hint = "Total (items add up to $$sum)"
-        totalNote.text = if (inv.total.isBlank()) "Total sent: $$sum (sum of the items)"
-        else "Total sent: $${inv.totalToSend()} (typed in; items add up to $$sum)"
-    }
-
-    // ---- Form state ----
-
-    private fun current() = Invoice(
-        kind = kind,
-        name = name.text.toString(), phone = phone.text.toString(),
-        street = street.text.toString(), city = city.text.toString(),
-        state = state.text.toString(), zip = zip.text.toString(),
-        job = job.text.toString(), payment = payment,
-        items = itemDesc.indices.map { Item(itemDesc[it].text.toString(), itemAmt[it].text.toString()) },
-        total = total.text.toString(), expenses = expenses.text.toString(),
-        mileage = mileage.text.toString(),
-    )
-
-    private fun load(inv: Invoice) {
-        kind = inv.kind
-        payment = inv.payment
-        name.setText(inv.name); phone.setText(inv.phone)
-        street.setText(inv.street); city.setText(inv.city)
-        state.setText(inv.state); zip.setText(inv.zip)
-        job.setText(inv.job)
-        inv.items.forEachIndexed { i, it -> itemDesc[i].setText(it.description); itemAmt[i].setText(it.amount) }
-        total.setText(inv.total)
-        expenses.setText(inv.expenses)
-        mileage.setText(inv.mileage)
-        refreshSegments()
-        refreshTotal()
-    }
-
-    private fun saveDraft() {
-        prefs.edit().putString("draft", current().toJson().toString()).apply()
-    }
-
-    private fun confirmClear() {
-        AlertDialog.Builder(this)
-            .setMessage("Clear the whole form and start a new one?")
-            .setPositiveButton("Clear") { _, _ -> startNew() }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun startNew() {
-        load(Invoice(kind = kind))
+        val make = button("", filled = true, color = accent) {}
+        col.addView(make, LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(24) })
+        val result = card()
+        col.addView(result, lp(top = 12))
         result.visibility = View.GONE
-        locStatus.visibility = View.GONE
-        saveDraft()
-        scroll.smoothScrollTo(0, 0)
-        name.requestFocus()
-    }
 
-    // ---- Make the PDF ----
-
-    private fun make() {
-        val inv = current()
-        val missing = inv.missing()
-        if (missing.isNotEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("Fill these in first")
-                .setMessage(missing.joinToString("\n"))
-                .setPositiveButton("OK", null)
-                .show()
-            return
+        refresh = {
+            for (b in kindButtons) style(b, b.tag == kind)
+            for (b in payButtons) style(b, b.tag == payment)
+            val now = read()
+            val sum = Invoice.plain(now.itemsTotal())
+            total.hint = "Total (lines add up to $$sum)"
+            totalNote.text = if (now.total.isBlank()) "Total: ${Invoice.dollars(now.totalValue())} (adds up the lines)"
+            else "Total: ${Invoice.dollars(now.totalValue())} (typed in; lines add up to $$sum)"
+            make.text = if (store.job(id)?.pdfAt ?: 0 > 0) "Remake $kind PDF" else "Make $kind PDF"
         }
-        saveDraft()
-        setBusy(true)
-        val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        io.execute {
-            val outcome = runCatching {
-                var reply = Server.postForm(Server.TOPDF, inv.formBody())
-                if (!reply.isPdf) reply.pdfLink(Server.TOPDF)?.let { reply = Server.get(it, 60_000) }
-                if (!reply.isPdf) {
-                    val text = reply.text().take(1500).ifBlank { "(empty reply)" }
-                    error("The server didn't send back a PDF (HTTP ${reply.code}). It said:\n\n$text")
-                }
-                val fileName = Server.fileName(inv, date)
-                fileName to savePdf(fileName, reply.body)
+        refresh()
+
+        fun showResult(j: Job) {
+            result.removeAllViews()
+            result.visibility = View.VISIBLE
+            result.addView(label("✓ ${j.pdfName}", 16f, bold = true))
+            result.addView(label("Saved in Downloads › Sippel Invoices. " +
+                if (settings.sheetUrl.isBlank()) "Set up the Google Sheet in ⚙ to keep a copy there."
+                else "Goes to the Google Sheet when there's internet.", 14f))
+            result.addView(button("Send to customer", filled = true) { send(j) }, lp(top = 8))
+            result.addView(button("Open PDF", filled = false) { open(j) }, lp(top = 6))
+        }
+        if (job.pdfAt > 0 && job.pdfUri.isNotEmpty()) showResult(job)
+
+        make.setOnClickListener {
+            val typed = read()
+            val missing = typed.missing()
+            if (missing.isNotEmpty()) {
+                AlertDialog.Builder(this).setTitle("Fill these in first")
+                    .setMessage(missing.joinToString("\n")).setPositiveButton("OK", null).show()
+                return@setOnClickListener
             }
-            main.post {
-                setBusy(false)
-                outcome.onSuccess { (fileName, uri) ->
-                    lastPdf = uri
-                    lastPdfName = fileName
-                    prefs.edit().putString("lastPdf", uri.toString()).putString("lastPdfName", fileName).apply()
-                    showResult()
-                }.onFailure { e ->
-                    AlertDialog.Builder(this)
-                        .setTitle("Couldn't make the PDF")
-                        .setMessage(e.message ?: e.toString())
-                        .setPositiveButton("OK", null)
-                        .show()
-                }
+            make.isEnabled = false
+            val at = System.currentTimeMillis()
+            try {
+                val saved = save { it.copy(pdfAt = at, pdfName = Pdf.fileName(typed, at)) }
+                val uri = makePdf(saved)
+                val done = saved.copy(pdfUri = uri.toString())
+                store.put(done)
+                settings.rememberPrices(typed.items)
+                Sync.schedule(this)
+                showResult(done)
+                refresh()
+                scroll.post { scroll.smoothScrollTo(0, result.bottom) }
+            } catch (e: Exception) {
+                AlertDialog.Builder(this).setTitle("Couldn't make the PDF")
+                    .setMessage(e.message ?: e.toString()).setPositiveButton("OK", null).show()
+            } finally {
+                make.isEnabled = true
             }
         }
+
+        col.addView(button("Delete this job", filled = false) {
+            confirm("Delete this job${if (job.uploaded > 0) " (and its row in the Google Sheet)" else ""}?", "Delete") {
+                leaving = null
+                store.deleteJob(id)
+                Sync.pdfFile(this, id).delete()
+                Sync.schedule(this)
+                goBack()
+            }
+        }, lp(top = 32))
+
+        leaving = { save() }
     }
 
-    private fun setBusy(on: Boolean) {
-        busy.visibility = if (on) View.VISIBLE else View.GONE
-        makeButton.isEnabled = !on
-        makeButton.alpha = if (on) 0.5f else 1f
-        if (on) makeButton.text = "Making PDF…" else refreshSegments()
+    /** The standard items list; picking one fills in the last price used. */
+    private fun pickItem(desc: EditText, amount: EditText, all: List<EditText>) {
+        val items = settings.standardItems
+        // Already on the invoice? Then this is another one: use the price for a second one.
+        fun nth(item: String) = 1 + all.count { it !== desc && it.text.toString().trim().equals(item, true) }
+        val labels = items.map { item ->
+            val n = nth(item)
+            val p = settings.lastPrice(item, n)
+            when {
+                p.isEmpty() -> item
+                n > 1 -> "$item (another one)  ·  $$p"
+                else -> "$item  ·  $$p"
+            }
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Standard items")
+            .setItems(labels) { _, i ->
+                desc.setText(items[i])
+                val p = settings.lastPrice(items[i], nth(items[i]))
+                if (p.isNotEmpty()) amount.setText(p)
+                amount.requestFocus()
+                amount.setSelection(amount.text.length)
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
-    /** Saves to the phone's Downloads folder, in "Sippel Invoices". */
-    private fun savePdf(fileName: String, bytes: ByteArray): Uri {
+    /** Draws the PDF, keeps a copy for uploading and puts one in Downloads › Sippel Invoices. */
+    private fun makePdf(job: Job): Uri {
+        val logo = BitmapFactory.decodeResource(resources, R.drawable.logo)
+        val file = Sync.pdfFile(this, job.id)
+        file.parentFile?.mkdirs()
+        file.outputStream().use { Pdf.write(it, job.invoice, settings.payableTo, settings.payableAddress, logo) }
+        // Replace the earlier copy rather than piling up "(1)" files.
+        if (job.pdfUri.isNotEmpty()) runCatching { contentResolver.delete(Uri.parse(job.pdfUri), null, null) }
         val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.DISPLAY_NAME, job.pdfName)
             put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
             put(MediaStore.Downloads.RELATIVE_PATH, "Download/Sippel Invoices")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: error("The phone wouldn't let the app save to Downloads.")
-        contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+        contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
             ?: error("The phone wouldn't let the app write the PDF.")
         values.clear()
         values.put(MediaStore.Downloads.IS_PENDING, 0)
@@ -390,33 +522,13 @@ class MainActivity : Activity() {
         return uri
     }
 
-    private fun showResult() {
-        val uri = lastPdf ?: return
-        result.removeAllViews()
-        result.addView(TextView(this).apply {
-            text = "✓ Saved to Downloads › Sippel Invoices\n$lastPdfName\nThe Google Sheet was updated by the website."
-            textSize = 15f
-        })
-        fun action(label: String, filled: Boolean, f: () -> Unit) = Button(this).apply {
-            text = label
-            isAllCaps = false
-            textSize = 16f
-            if (filled) { background = rounded(brand); setTextColor(Color.WHITE) }
-            setOnClickListener { f() }
-            result.addView(this, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(8) })
-        }
-        action("Send to customer", true) { send(uri) }
-        action("Open PDF", false) { open(uri) }
-        action("Start a new one", false) { startNew() }
-        result.visibility = View.VISIBLE
-        scroll.post { scroll.smoothScrollTo(0, result.bottom) }
-    }
-
-    private fun send(uri: Uri) {
-        val inv = current()
+    private fun send(job: Job) {
+        val inv = job.invoice
+        val uri = Uri.parse(job.pdfUri)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(contentResolver, job.pdfName, uri)
             putExtra(Intent.EXTRA_SUBJECT, "Sippel Plumbing ${inv.kind.lowercase()}")
             putExtra(Intent.EXTRA_TEXT, "Hi ${inv.name.trim().substringBefore(' ')}, here is your ${inv.kind.lowercase()} from Sippel Plumbing. Thank you!")
             if (inv.phone.isNotBlank()) putExtra("address", inv.phone.trim())
@@ -425,108 +537,359 @@ class MainActivity : Activity() {
         startActivity(Intent.createChooser(intent, "Send to customer"))
     }
 
-    private fun open(uri: Uri) {
+    private fun open(job: Job) {
         try {
-            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf")
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(job.pdfUri), "application/pdf")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         } catch (e: ActivityNotFoundException) {
             toast("No PDF viewer on this phone. It's in Downloads › Sippel Invoices.")
         }
     }
 
-    // ---- Location: address and mileage, as the web page does ----
+    // ---- Gas and car repairs ----
 
-    private fun useLocation() {
-        if (locating) return
-        val perms = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (perms.none { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) {
-            requestPermissions(perms, REQ_LOCATION)
-            return
-        }
-        locating = true
-        status("Finding where you are…")
-        val lm = getSystemService(LocationManager::class.java)
-        val provider = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
-        if (provider == null) {
-            locating = false
-            status("Location is turned off on the phone. Turn it on and try again.")
-            return
-        }
-        var done = false
-        val got = { loc: Location? ->
-            if (!done) {
-                done = true
-                val fallback = loc ?: lastKnown(lm)
-                if (fallback == null) {
-                    locating = false
-                    status("Couldn't get a location fix. Try again outside or by a window.")
-                } else lookUp(fallback)
+    private fun logScreen(kind: LogKind, id: String?) {
+        val old = id?.let(store::log)
+        page(kind.title)
+        var date = old?.date ?: today()
+        val dateButton = button("Date: $date", filled = false) {}
+        dateButton.setOnClickListener {
+            val cal = Calendar.getInstance()
+            runCatching {
+                val (y, m, d) = date.split("-").map { it.toInt() }
+                cal.set(y, m - 1, d)
             }
+            DatePickerDialog(this, { _, y, m, d ->
+                date = "%04d-%02d-%02d".format(y, m + 1, d)
+                dateButton.text = "Date: $date"
+            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
         }
-        try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                lm.getCurrentLocation(provider, CancellationSignal(), mainExecutor, Consumer { got(it) })
-            } else {
-                @Suppress("DEPRECATION")
-                lm.requestSingleUpdate(provider, { got(it) }, Looper.getMainLooper())
+        col.addView(dateButton, lp(top = 8))
+        val inputs = kind.fields.associate { f ->
+            f.key to field(f.label, if (f.number) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, old?.get(f.key).orEmpty())
+        }
+        if (kind == LogKind.GAS) col.addView(label("Fill in any two of total, gallons and price; the app works out the third.", 13f))
+
+        fun values() = kind.complete(inputs.mapValues { it.value.text.toString().trim() })
+        col.addView(button("Save", filled = true, color = accent) {
+            val v = values()
+            if (v.values.all { it.isBlank() }) { toast("Nothing typed in"); return@button }
+            val entry = (old ?: LogEntry(kind = kind.name)).copy(date = date, values = v, updated = System.currentTimeMillis())
+            store.put(entry)
+            Sync.schedule(this)
+            toast("${kind.title} saved")
+            goBack()
+        }, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(20) })
+        if (old != null) col.addView(button("Delete", filled = false) {
+            confirm("Delete this ${kind.title.lowercase()} entry?", "Delete") {
+                store.deleteLog(old.id); Sync.schedule(this); goBack()
             }
-        } catch (e: SecurityException) {
-            got(null)
-        }
-        main.postDelayed({ got(null) }, 20_000)
+        }, lp(top = 24))
     }
 
-    @Suppress("MissingPermission")
-    private fun lastKnown(lm: LocationManager): Location? = runCatching {
-        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
-    }.getOrNull()
+    // ---- Trips, gas and repairs ----
 
-    private fun lookUp(loc: Location) {
-        status("Looking up the address and mileage…")
-        io.execute {
-            val address = runCatching {
-                Geo.parseAddress(String(Server.get(Geo.reverseUrl(loc.latitude, loc.longitude)).body))
+    private fun historyScreen() {
+        page("Trips, gas & repairs")
+        val trips = store.trips().filter { it.end > 0 }
+        val logs = store.logs()
+        val month = today().substring(0, 7)
+        val monthMiles = trips.filter { dateOf(it.start).startsWith(month) }.sumOf { it.miles }
+        val monthGas = logs.filter { it.kind == LogKind.GAS.name && it.date.startsWith(month) }
+            .mapNotNull { Invoice.money(it["total"]) }.fold(java.math.BigDecimal.ZERO, java.math.BigDecimal::add)
+        col.addView(label("This month: ${miles(monthMiles)} miles driven, ${Invoice.dollars(monthGas)} in gas", 15f, bold = true), lp(top = 6))
+
+        data class Entry(val sortKey: String, val view: () -> View)
+        val entries = trips.map { t ->
+            Entry(dateOf(t.start) + timeOf(t.start)) {
+                card().apply {
+                    addView(label("🚗 ${miles(t.miles)} mi · ${t.label}", 16f, bold = true))
+                    addView(label("${dateOf(t.start)} · ${timeOf(t.start)} to ${timeOf(t.end)}" +
+                        (if (t.address.isNotBlank()) " · ${t.address}" else ""), 13f))
+                    if (t.notes.isNotBlank()) addView(label(t.notes, 13f))
+                    setOnClickListener { editTrip(t) }
+                }
             }
-            val miles = runCatching {
-                Geo.parseMiles(String(Server.get(Geo.routeUrl(loc.latitude, loc.longitude)).body))
-            }
-            main.post {
-                locating = false
-                val notes = mutableListOf<String>()
-                address.getOrNull()?.let { a ->
-                    if (a.street.isNotBlank()) street.setText(a.street)
-                    if (a.city.isNotBlank()) city.setText(a.city)
-                    if (a.state.isNotBlank()) state.setText(a.state)
-                    if (a.zip.isNotBlank()) zip.setText(a.zip)
-                    notes += "Address filled in. Check it before sending."
-                } ?: notes.add("Couldn't look up the address" + (address.exceptionOrNull()?.message?.let { " ($it)" } ?: "."))
-                miles.getOrNull()?.let { m ->
-                    mileage.setText(m)
-                    notes += "Mileage: $m miles one way to the shop."
-                } ?: notes.add("Couldn't work out the mileage" + (miles.exceptionOrNull()?.message?.let { " ($it)" } ?: "."))
-                status(notes.joinToString("\n"))
+        } + logs.map { l ->
+            Entry(l.date + "~") {
+                card().apply {
+                    if (l.kind == LogKind.GAS.name) {
+                        addView(label("⛽ Gas ${l["total"].takeIf { it.isNotBlank() }?.let { "$$it" } ?: ""}", 16f, bold = true))
+                        addView(label(listOf(l.date, l["gallons"].takeIf { it.isNotBlank() }?.let { "$it gal" },
+                            l["station"], l["odometer"].takeIf { it.isNotBlank() }?.let { "odometer $it" })
+                            .filterNot { it.isNullOrBlank() }.joinToString(" · "), 13f))
+                    } else {
+                        addView(label("🔧 ${l["what"].ifBlank { "Car repair" }} ${l["cost"].takeIf { it.isNotBlank() }?.let { "$$it" } ?: ""}", 16f, bold = true))
+                        addView(label(listOf(l.date, l["shop"]).filter { it.isNotBlank() }.joinToString(" · "), 13f))
+                    }
+                    setOnClickListener { show({ logScreen(LogKind.valueOf(l.kind), l.id) }) }
+                }
             }
         }
+        if (entries.isEmpty()) col.addView(label("Nothing yet.", 15f), lp(top = 12))
+        for (e in entries.sortedByDescending { it.sortKey }.take(200)) col.addView(e.view(), lp(top = 8))
+    }
+
+    private fun editTrip(t: Trip) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val m = EditText(this).apply {
+            hint = "Miles"; inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL; setText(miles(t.miles))
+        }
+        val n = EditText(this).apply { hint = "Notes (e.g. Menards run)"; setText(t.notes) }
+        box.addView(m); box.addView(n)
+        AlertDialog.Builder(this).setTitle("${t.label} · ${dateOf(t.start)}").setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                store.put(t.copy(miles = m.text.toString().toDoubleOrNull() ?: t.miles, notes = n.text.toString().trim(),
+                    updated = System.currentTimeMillis()))
+                Sync.schedule(this); current()
+            }
+            .setNeutralButton("Delete") { _, _ ->
+                confirm("Delete this trip?", "Delete") { store.deleteTrip(t.id); Sync.schedule(this); current() }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    // ---- Settings ----
+
+    private fun settingsScreen() {
+        page("Settings")
+        header("On every invoice")
+        val payable = field("Make checks payable to", InputType.TYPE_TEXT_FLAG_CAP_WORDS, settings.payableTo)
+        val address = field("Address", InputType.TYPE_TEXT_FLAG_CAP_WORDS, settings.payableAddress)
+
+        header("Standard items (one per line)")
+        val items = field("Items", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+            settings.standardItems.joinToString("\n")).apply { gravity = Gravity.TOP or Gravity.START }
+
+        header("Google Sheet")
+        val url = field("Sheet link (Web app URL)", InputType.TYPE_TEXT_VARIATION_URI, settings.sheetUrl)
+        val status = label("", 14f)
+        val r = hrow()
+        r.addView(button("Paste link", filled = false) {
+            val clip = getSystemService(ClipboardManager::class.java).primaryClip
+            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+            if (text.startsWith("https://")) url.setText(text) else toast("Copy the Web app link first")
+        }, LinearLayout.LayoutParams(0, dp(52), 1f))
+        r.addView(button("Test it", filled = false) {
+            settings.sheetUrl = url.text.toString()
+            status.text = "Testing…"
+            io.execute {
+                val msg = runCatching {
+                    val reply = Net.get(settings.sheetUrl)
+                    val o = org.json.JSONObject(reply.text())
+                    if (o.optBoolean("ok")) "✓ Connected to \"${o.optString("sheet")}\"" else "The sheet said: ${o.optString("error")}"
+                }.getOrElse { e ->
+                    if (e is org.json.JSONException) "✗ That link didn't answer like the script. Deploy as Web app with \"Who has access: Anyone\"."
+                    else "✗ ${e.message}"
+                }
+                main.post {
+                    status.text = msg
+                    if (msg.startsWith("✓")) Sync.schedule(this)
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
+        col.addView(status)
+        col.addView(label(SETUP_STEPS, 14f), lp(top = 6))
+        col.addView(button("Copy the sheet script", filled = false) {
+            val script = assets.open("sheet-script.gs").bufferedReader().readText()
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Sheet script", script))
+            toast("Script copied")
+        }, lp(top = 6))
+
+        header("Home (trips end when you get here)")
+        val home = label("${"%.5f".format(settings.homeLat)}, ${"%.5f".format(settings.homeLon)}" +
+            if (settings.homeLat == Settings.HOME_LAT) " (890 Broadway Ave)" else "", 14f)
+        col.addView(home)
+        col.addView(button("Set home to where I am now", filled = false) {
+            val note = label("", 13f)
+            useLocation(note, lookUp = false) { _ -> }
+            pendingHome = { loc ->
+                settings.homeLat = loc.latitude; settings.homeLon = loc.longitude
+                home.text = "${"%.5f".format(loc.latitude)}, ${"%.5f".format(loc.longitude)}"
+                toast("Home set")
+            }
+        }, lp(top = 4))
+        col.addView(label("Tip: to get the app when you tap an address in a text, Android asks which app to open it " +
+            "with the first time. Pick \"Sippel Plumbing\" and \"Always\". If it goes straight to Maps, open " +
+            "Settings › Apps › Maps › Open by default and clear the defaults.", 13f), lp(top = 16))
+
+        leaving = {
+            settings.payableTo = payable.text.toString().trim().ifEmpty { settings.payableTo }
+            settings.payableAddress = address.text.toString().trim().ifEmpty { settings.payableAddress }
+            settings.sheetUrl = url.text.toString()
+            settings.standardItems = items.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }
+                .ifEmpty { Settings.STANDARD_ITEMS }
+            Sync.schedule(this)
+        }
+    }
+
+    private var pendingHome: ((Location) -> Unit)? = null
+
+    // ---- Location ----
+
+    private fun withTrackingPermission(then: () -> Unit) {
+        val wanted = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isEmpty()) { then(); return }
+        afterPermissions = {
+            if (TripService.canTrack(this)) then() else toast("The app needs location permission to count miles.")
+        }
+        requestPermissions(wanted.toTypedArray(), REQ_PERMS)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_LOCATION) {
-            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) useLocation()
-            else status("The app needs location permission to fill in the address. You can type it instead.")
+        val f = afterPermissions
+        afterPermissions = null
+        f?.invoke()
+    }
+
+    /** Gets a location fix; looks up the address there (needs internet) unless [lookUp] is false. */
+    private fun useLocation(status: TextView, lookUp: Boolean = true, got: (Geo.Address) -> Unit) {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            afterPermissions = { if (TripService.canTrack(this)) useLocation(status, lookUp, got) }
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), REQ_PERMS)
+            return
+        }
+        fun say(s: String) { status.text = s; status.visibility = View.VISIBLE }
+        say("Finding where you are…")
+        val lm = getSystemService(LocationManager::class.java)
+        var done = false
+        val onFix = { loc: Location? ->
+            if (!done) {
+                done = true
+                val fix = loc ?: runCatching {
+                    listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                        .mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+                }.getOrNull()
+                if (fix == null) say("Couldn't get a location fix. Try again by a window.")
+                else {
+                    pendingHome?.let { it(fix); pendingHome = null }
+                    if (!lookUp) status.visibility = View.GONE
+                    else {
+                        say("Looking up the address…")
+                        io.execute {
+                            val a = runCatching { Geo.parseAddress(Net.get(Geo.reverseUrl(fix.latitude, fix.longitude)).text()) }
+                            main.post {
+                                val addr = a.getOrNull()
+                                if (addr != null) { got(addr); say("Address filled in. Check it.") }
+                                else say("Couldn't look up the address (needs internet). Type it in.")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val provider = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+        if (provider == null) { say("Location is off on the phone."); return }
+        try {
+            if (Build.VERSION.SDK_INT >= 30) lm.getCurrentLocation(provider, CancellationSignal(), mainExecutor, Consumer { onFix(it) })
+            else @Suppress("DEPRECATION") lm.requestSingleUpdate(provider, { onFix(it) }, Looper.getMainLooper())
+        } catch (e: SecurityException) { onFix(null) }
+        main.postDelayed({ onFix(null) }, 20_000)
+    }
+
+    // ---- Small view helpers ----
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun lp(top: Int = 0) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) }
+
+    private fun header(title: String) {
+        col.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(brand)
+            setPadding(dp(4), dp(18), 0, dp(2))
+        })
+    }
+
+    private fun label(s: String, size: Float, bold: Boolean = false) = TextView(this).apply {
+        text = s
+        textSize = size
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        setPadding(dp(4), dp(2), dp(4), dp(2))
+    }
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(soft) }
+    }
+
+    private fun hrow(): LinearLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }.also { col.addView(it, lp(top = 4)) }
+
+    private fun field(hint: String, type: Int, value: String, parent: ViewGroup = col, weight: Float = 0f): EditText {
+        val e = EditText(this).apply {
+            this.hint = hint
+            inputType = if (type and InputType.TYPE_MASK_CLASS == 0) InputType.TYPE_CLASS_TEXT or type else type
+            textSize = 17f
+            setText(value)
+        }
+        parent.addView(e, if (weight > 0) LinearLayout.LayoutParams(0, -2, weight) else LinearLayout.LayoutParams(-1, -2))
+        return e
+    }
+
+    private fun button(text: String, filled: Boolean, color: Int = brand, onClick: () -> Unit) = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        textSize = 16f
+        if (filled) {
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(color) }
+            setTextColor(Color.WHITE)
+        }
+        setOnClickListener { onClick() }
+    }
+
+    private fun segmented(options: List<String>, chosen: () -> String, pick: (String) -> Unit): List<Button> {
+        val row = hrow()
+        return options.map { o ->
+            Button(this).apply {
+                text = o
+                tag = o
+                isAllCaps = false
+                textSize = 16f
+                setOnClickListener { pick(o) }
+                style(this, o == chosen())
+                row.addView(this, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(4) })
+            }
         }
     }
 
-    private fun status(s: String) {
-        locStatus.text = s
-        locStatus.visibility = View.VISIBLE
+    private fun style(b: Button, on: Boolean) {
+        b.background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(if (on) brand else soft) }
+        b.setTextColor(if (on) Color.WHITE else brand)
+    }
+
+    private fun watcher(f: () -> Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) = f()
+    }
+
+    private fun confirm(message: String, yes: String, then: () -> Unit) {
+        AlertDialog.Builder(this).setMessage(message).setPositiveButton(yes) { _, _ -> then() }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     companion object {
-        private const val REQ_LOCATION = 1
+        const val EXTRA_JOB = "job"
+        private const val REQ_PERMS = 1
+
+        const val SETUP_STEPS = "One-time setup, easiest on a computer:\n" +
+            "1. Go to sheets.new and name the sheet (e.g. Sippel Plumbing).\n" +
+            "2. Extensions › Apps Script. Delete what's there and paste the script " +
+            "(Copy the sheet script below, or sheet-script.gs in the project). Save.\n" +
+            "3. Deploy › New deployment › type: Web app. Execute as: Me. Who has access: Anyone. Deploy, " +
+            "then allow access (Advanced › Go to project).\n" +
+            "4. Copy the Web app link, get it to this phone (text or email it to yourself), tap Paste link, then Test it.\n" +
+            "The tabs (Invoices, Trips, Gas, Car repairs) are made by themselves."
     }
 }

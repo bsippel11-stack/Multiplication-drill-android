@@ -1,0 +1,116 @@
+/**
+ * Sippel Plumbing app → Google Sheet.
+ *
+ * Paste this into the sheet's Extensions › Apps Script, then Deploy › New deployment ›
+ * Web app, Execute as: Me, Who has access: Anyone. Put the Web app URL in the app's Settings.
+ *
+ * The app sends rows as { tab, id, values: { column: value } }. Tabs and columns are made as
+ * needed; a row with the same ID is updated instead of added twice. Invoice PDFs are saved to
+ * a Drive folder named "Sippel Invoices" and linked in the PDF column.
+ */
+
+function doGet() {
+  return json({ ok: true, sheet: SpreadsheetApp.getActive().getName() });
+}
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var body = JSON.parse(e.postData.contents);
+    var links = {};
+    (body.rows || []).forEach(function (r) {
+      var values = r.values || {};
+      if (r.pdf) {
+        var link = savePdf(r.pdfName || (r.id + '.pdf'), r.pdf, r.oldLink);
+        values['PDF'] = link;
+        links[r.id] = link;
+      }
+      upsert(tab(r.tab), r.id, values);
+    });
+    (body['delete'] || []).forEach(function (d) {
+      var sh = SpreadsheetApp.getActive().getSheetByName(d.tab);
+      if (!sh) return;
+      var row = findRow(sh, d.id);
+      if (row > 0) sh.deleteRow(row);
+    });
+    return json({ ok: true, links: links });
+  } catch (err) {
+    return json({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function tab(name) {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(name);
+  if (!sh) {
+    // Use the blank first tab for the first one made.
+    var first = ss.getSheets()[0];
+    if (ss.getSheets().length === 1 && first.getLastRow() === 0 && /^(Sheet1|Sheet 1)$/.test(first.getName())) {
+      sh = first.setName(name);
+    } else {
+      sh = ss.insertSheet(name);
+    }
+    sh.getRange(1, 1).setValue('ID');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, sh.getMaxColumns()).setFontWeight('bold');
+  }
+  return sh;
+}
+
+function headers(sh) {
+  var n = Math.max(sh.getLastColumn(), 1);
+  return sh.getRange(1, 1, 1, n).getValues()[0].map(String);
+}
+
+function findRow(sh, id) {
+  var h = headers(sh);
+  var col = h.indexOf('ID') + 1;
+  var last = sh.getLastRow();
+  if (col < 1 || last < 2) return -1;
+  var ids = sh.getRange(2, col, last - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(id)) return i + 2;
+  return -1;
+}
+
+function upsert(sh, id, values) {
+  var h = headers(sh);
+  // The ID column stays last, out of the way: new columns go in front of it.
+  Object.keys(values).forEach(function (k) {
+    if (h.indexOf(k) < 0) {
+      var idCol = h.indexOf('ID') + 1;
+      sh.insertColumnBefore(idCol);
+      sh.getRange(1, idCol).setValue(k).setFontWeight('bold');
+      h = headers(sh);
+    }
+  });
+  var row = findRow(sh, id);
+  if (row < 0) row = sh.getLastRow() + 1;
+  var out = h.map(function (k) {
+    if (k === 'ID') return id;
+    return values.hasOwnProperty(k) ? values[k] : sh.getRange(row, h.indexOf(k) + 1).getValue();
+  });
+  sh.getRange(row, 1, 1, out.length).setValues([out]);
+  // Newest first is easier to read: keep rows sorted by Date, newest at the top.
+  var dateCol = h.indexOf('Date') + 1;
+  if (dateCol > 0 && sh.getLastRow() > 2) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, h.length).sort({ column: dateCol, ascending: false });
+  }
+}
+
+function savePdf(name, base64, oldLink) {
+  var it = DriveApp.getFoldersByName('Sippel Invoices');
+  var folder = it.hasNext() ? it.next() : DriveApp.createFolder('Sippel Invoices');
+  if (oldLink) {
+    var m = String(oldLink).match(/[-\w]{25,}/);
+    if (m) { try { DriveApp.getFileById(m[0]).setTrashed(true); } catch (e) {} }
+  }
+  var blob = Utilities.newBlob(Utilities.base64Decode(base64), 'application/pdf', name);
+  return folder.createFile(blob).getUrl();
+}
+
+function json(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}

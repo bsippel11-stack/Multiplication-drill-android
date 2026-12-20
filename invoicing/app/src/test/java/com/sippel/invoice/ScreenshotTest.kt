@@ -1,0 +1,59 @@
+package com.sippel.invoice
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import android.widget.ScrollView
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** Draws the screens with sample data to build/screenshots (whole scrolling page). */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w400dp-h860dp-xhdpi")
+class ScreenshotTest {
+
+    @Test fun screens() {
+        val app = RuntimeEnvironment.getApplication()
+        val store = Store.get(app)
+        val job = Job(invoice = Invoice(name = "Tim Sughroue", phone = "847-555-0100", street = "431 Mahogany Drive",
+            city = "Algonquin", state = "IL", zip = "60102", mileage = "23.4", paid = true,
+            items = listOf(Item("Toilet install", "450"), Item("Toilet install", "350"), Item(), Item())), pdfAt = 1, pdfName = "x.pdf")
+        store.put(job)
+        store.put(Job(invoice = Invoice(name = "Mary Jones", street = "12 Main St", city = "Cary")))
+        store.put(Trip(jobId = job.id, label = "Tim Sughroue", address = "431 Mahogany Drive", miles = 23.4, end = System.currentTimeMillis()))
+        store.put(LogEntry(kind = "GAS", values = mapOf("total" to "52.10", "gallons" to "15.2", "station" to "Shell")))
+        store.put(LogEntry(kind = "REPAIR", values = mapOf("what" to "Front brakes", "cost" to "389.00", "shop" to "Midas")))
+
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val a = c.get()
+        fun call(name: String, vararg args: Any?) = MainActivity::class.java.declaredMethods
+            .first { it.name == name && it.parameterCount == args.size }.apply { isAccessible = true }.invoke(a, *args)
+        shoot(a, "home")
+        call("jobScreen", job.id); shoot(a, "job")
+        call("logScreen", LogKind.GAS, null); shoot(a, "gas")
+        call("historyScreen"); shoot(a, "history")
+        call("settingsScreen"); shoot(a, "settings")
+    }
+
+    private fun shoot(a: MainActivity, name: String) {
+        val scroll = a.findViewById<View>(android.R.id.content).let { (it as android.view.ViewGroup).getChildAt(0) as ScrollView }
+        val content = scroll.getChildAt(0)
+        val w = a.resources.displayMetrics.widthPixels
+        content.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        content.layout(0, 0, content.measuredWidth, content.measuredHeight)
+        val bmp = Bitmap.createBitmap(w, content.measuredHeight.coerceAtMost(6000), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        content.draw(canvas)
+        File("build/screenshots/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+}

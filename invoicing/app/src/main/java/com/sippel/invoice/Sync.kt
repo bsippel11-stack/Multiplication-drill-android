@@ -1,0 +1,149 @@
+package com.sippel.invoice
+
+import android.content.Context
+import android.util.Base64
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/**
+ * Copies invoices, trips, gas and repairs to the Google Sheet through the sheet's script link
+ * (see sheet-script.gs). Each row carries its ID, so sending twice never makes duplicates.
+ */
+object Sync {
+
+    class Result(val sent: Int, val error: String? = null)
+
+    /** Uploads as soon as there's internet, even if the app is closed by then. */
+    fun schedule(c: Context) {
+        val req = OneTimeWorkRequestBuilder<Upload>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        runCatching { WorkManager.getInstance(c).enqueueUniqueWork("upload", ExistingWorkPolicy.REPLACE, req) }
+    }
+
+    class Upload(c: Context, p: WorkerParameters) : Worker(c, p) {
+        override fun doWork(): androidx.work.ListenableWorker.Result {
+            val r = run(applicationContext)
+            return when {
+                r.error == null -> androidx.work.ListenableWorker.Result.success()
+                r.error == NOT_SET_UP -> androidx.work.ListenableWorker.Result.success()
+                runAttemptCount < 8 -> androidx.work.ListenableWorker.Result.retry()
+                else -> androidx.work.ListenableWorker.Result.failure()
+            }
+        }
+    }
+
+    const val NOT_SET_UP = "The Google Sheet isn't set up yet (Settings)."
+
+    @Synchronized fun run(c: Context): Result {
+        val settings = Settings(c)
+        val store = Store.get(c)
+        if (settings.sheetUrl.isBlank()) return Result(0, NOT_SET_UP)
+        val pending = store.pending()
+        val deletes = store.deleted()
+        if (pending.isEmpty() && deletes.isEmpty()) return Result(0)
+        // A few at a time, so a slow connection still gets somewhere.
+        var sent = 0
+        for (batch in pending.chunked(10).ifEmpty { listOf(emptyList()) }) {
+            val body = payload(batch, if (sent == 0) deletes else emptyList()) { pdfFile(c, it) }
+            val reply = try {
+                Net.post(settings.sheetUrl, body.toString().toByteArray(), "application/json", 90_000)
+            } catch (e: IOException) {
+                return Result(sent, e.message)
+            }
+            val answer = parse(reply) ?: return Result(sent, explain(reply))
+            if (!answer.optBoolean("ok")) return Result(sent, "The sheet said: " + answer.optString("error", "error"))
+            val links = answer.optJSONObject("links") ?: JSONObject()
+            store.markUploaded(batch.associate { it.id to it.updated }, links.keys().asSequence().associateWith { links.getString(it) })
+            if (sent == 0) store.clearDeleted(deletes)
+            sent += batch.size
+        }
+        settings.lastSync = "${dateOf(System.currentTimeMillis())} ${timeOf(System.currentTimeMillis())}"
+        return Result(sent)
+    }
+
+    fun pdfFile(c: Context, jobId: String) = File(File(c.filesDir, "pdf"), "$jobId.pdf")
+
+    private fun parse(r: Reply): JSONObject? = runCatching { JSONObject(r.text()) }.getOrNull()
+
+    private fun explain(r: Reply): String = when {
+        r.text().contains("accounts.google.com", true) || r.text().contains("Sign in", true) ->
+            "Google asked to sign in. In the script, deploy with \"Who has access: Anyone\"."
+        r.code == 404 -> "The sheet link wasn't found. Check it in Settings."
+        else -> "The sheet sent back something unexpected (HTTP ${r.code})."
+    }
+
+    /** What's sent: one entry per row, as column name → value. */
+    fun payload(records: List<Record>, deletes: List<Pair<String, String>>, pdf: (String) -> File?): JSONObject {
+        val rows = JSONArray()
+        for (r in records) {
+            val o = JSONObject().put("id", r.id)
+            when (r) {
+                is Job -> {
+                    val inv = r.invoice
+                    o.put("tab", "Invoices").put("values", JSONObject()
+                        .put("Date", dateOf(r.pdfAt))
+                        .put("Type", inv.kind)
+                        .put("Customer", inv.name.trim())
+                        .put("Phone", inv.phone.trim())
+                        .put("Street", inv.street.trim())
+                        .put("City", inv.city.trim())
+                        .put("State", inv.state.trim())
+                        .put("Zip", inv.zip.trim())
+                        .put("Work", inv.combinedLines().joinToString("\n") { (what, amount) ->
+                            what + (amount?.let { "  " + Invoice.dollars(it) } ?: "")
+                        })
+                        .put("Total", inv.totalValue().toDouble())
+                        .put("Payment", inv.payment)
+                        .put("Paid in full", if (inv.paid) "Yes" else "")
+                        .put("Expenses", number(inv.expenses))
+                        .put("Miles", number(inv.mileage))
+                        .put("Notes", inv.notes.trim()))
+                    val f = pdf(r.id)
+                    if (f != null && f.exists()) {
+                        o.put("pdfName", r.pdfName).put("pdf", encode(f.readBytes()))
+                        if (r.driveLink.isNotEmpty()) o.put("oldLink", r.driveLink)
+                    }
+                }
+                is Trip -> o.put("tab", "Trips").put("values", JSONObject()
+                    .put("Date", dateOf(r.start))
+                    .put("Left", timeOf(r.start))
+                    .put("Back", timeOf(r.end))
+                    .put("Miles", r.miles.let { Math.round(it * 10) / 10.0 })
+                    .put("For", r.label)
+                    .put("Address", r.address)
+                    .put("Notes", r.notes))
+                is LogEntry -> {
+                    val kind = LogKind.valueOf(r.kind)
+                    val v = JSONObject().put("Date", r.date)
+                    for (f in kind.fields) v.put(f.label.removeSuffix(" $").trim(), if (f.number) number(r[f.key]) else r[f.key].trim())
+                    o.put("tab", kind.tab).put("values", v)
+                }
+            }
+            rows.put(o)
+        }
+        return JSONObject().put("rows", rows)
+            .put("delete", JSONArray(deletes.map { JSONObject().put("tab", it.first).put("id", it.second) }))
+    }
+
+    /** Numbers go up as numbers so the sheet can add them; anything else as typed. */
+    private fun number(s: String): Any {
+        val t = s.trim().replace("$", "").replace(",", "")
+        return t.toDoubleOrNull() ?: s.trim()
+    }
+
+    /** Base64 here is Android's; tests swap in Java's through this. */
+    internal var encode: (ByteArray) -> String = { Base64.encodeToString(it, Base64.NO_WRAP) }
+}
