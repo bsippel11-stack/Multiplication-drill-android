@@ -30,6 +30,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -75,6 +76,15 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         scroll = ScrollView(this).apply { isFillViewport = true }
         setContentView(scroll)
+        // Android 15 draws apps under the status bar and the Back/Home buttons: keep clear of
+        // both, and of the keyboard.
+        scroll.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsets.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            WindowInsets.CONSUMED
+        }
+        scroll.clipToPadding = false
         Sync.schedule(this)
         val job = intent.getStringExtra(EXTRA_JOB)
         if (job != null) { show({ home() }, root = true); show({ jobScreen(job) }) } else show({ home() }, root = true)
@@ -159,11 +169,13 @@ class MainActivity : Activity() {
     private fun home() {
         page("Sippel Plumbing", withBack = false)
         (col.getChildAt(0) as LinearLayout).addView(Button(this).apply {
-            text = "⚙"
-            textSize = 22f
-            background = null
+            text = "⚙ Settings"
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(brand)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(soft) }
             setOnClickListener { show({ settingsScreen() }) }
-        }, LinearLayout.LayoutParams(dp(52), dp(48)))
+        }, LinearLayout.LayoutParams(-2, dp(44)))
 
         val tripCard = card()
         col.addView(tripCard, lp(top = 8))
@@ -188,7 +200,7 @@ class MainActivity : Activity() {
         fun drawSync() {
             val n = store.pending().size + store.deleted().size
             sync.text = when {
-                settings.sheetUrl.isBlank() -> "☁ Google Sheet not set up yet · tap to set up"
+                settings.sheetUrl.isBlank() -> "☁ Google Sheet not connected yet · tap here to connect it"
                 n == 0 -> "☁ Everything is in the Google Sheet" + (settings.lastSync.takeIf { it.isNotEmpty() }?.let { " (last upload $it)" } ?: "")
                 else -> "☁ $n waiting to upload (goes up when there's internet) · tap to upload now"
             }
@@ -425,7 +437,7 @@ class MainActivity : Activity() {
             result.visibility = View.VISIBLE
             result.addView(label("✓ ${j.pdfName}", 16f, bold = true))
             result.addView(label("Saved in Downloads › Sippel Invoices. " +
-                if (settings.sheetUrl.isBlank()) "Set up the Google Sheet in ⚙ to keep a copy there."
+                if (settings.sheetUrl.isBlank()) "Connect the Google Sheet in Settings to keep a copy there."
                 else "Goes to the Google Sheet when there's internet.", 14f))
             result.addView(button("Send to customer", filled = true) { send(j) }, lp(top = 8))
             result.addView(button("Open PDF", filled = false) { open(j) }, lp(top = 6))
