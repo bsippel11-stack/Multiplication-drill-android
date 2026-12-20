@@ -244,6 +244,7 @@ class PriceActivity : Activity() {
                 if (isFinishing || isDestroyed) return@post
                 val pick = r.getOrNull()
                 if (pick != null && pick.url.isNotEmpty()) {
+                    getSharedPreferences("claude", MODE_PRIVATE).edit().putString("last", PartFinder.lastReport).apply()
                     val name = pick.name.ifBlank { wish.name }
                     val shop = pick.shop ?: wish.shop ?: Parts.Shop.HOME_DEPOT
                     val partKey = Parts.FAVORITE + name
@@ -257,15 +258,32 @@ class PriceActivity : Activity() {
                     val why = (r.exceptionOrNull() as? PartFinder.Failed)?.message
                         ?: r.exceptionOrNull()?.let { "Something went wrong: ${it.message}" }
                         ?: "Claude couldn't find it" + (pick?.note?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")
+                    // Not a PartFinder failure (e.g. it crashed before reporting): note it too.
+                    r.exceptionOrNull()?.takeIf { it !is PartFinder.Failed }?.let { e ->
+                        PartFinder.lastReport += "error outside the search: ${e.javaClass.name}: ${e.message}\n" +
+                            e.stackTrace.take(10).joinToString("") { "    at $it\n" }
+                    }
+                    val report = PartFinder.lastReport
+                    getSharedPreferences("claude", MODE_PRIVATE).edit().putString("last", report).apply()
                     AlertDialog.Builder(this).setTitle("No luck").setMessage(why)
                         .setPositiveButton("Search the store myself") { _, _ ->
                             if (wish.shop != null) searchMyself(wish.shop) else pickShop(wish.name, searchMyself)
+                        }
+                        .setNeutralButton("Copy details") { _, _ ->
+                            copyReport(report)
+                            finish()
                         }
                         .setNegativeButton("Cancel") { _, _ -> finish() }
                         .setCancelable(false).show()
                 }
             }
         }.start()
+    }
+
+    private fun copyReport(report: String) {
+        getSystemService(android.content.ClipboardManager::class.java)
+            .setPrimaryClip(android.content.ClipData.newPlainText("Claude search report", report))
+        android.widget.Toast.makeText(this, "Copied. Paste it to Claude.", android.widget.Toast.LENGTH_LONG).show()
     }
 
     private fun pickShop(name: String, then: (Parts.Shop) -> Unit) {

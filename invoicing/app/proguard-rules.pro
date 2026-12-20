@@ -6,3 +6,7 @@
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn io.swagger.**
 -dontwarn com.google.auto.value.AutoValue
+
+# Keep real class names and line numbers, so error reports (Copy details) are readable.
+-dontobfuscate
+-keepattributes SourceFile,LineNumberTable

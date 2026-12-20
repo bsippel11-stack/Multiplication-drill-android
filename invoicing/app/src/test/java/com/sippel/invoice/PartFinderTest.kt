@@ -85,6 +85,8 @@ class PartFinderTest {
             val msgs = bodies[1].getJSONArray("messages")
             assertEquals(2, msgs.length())
             assertEquals("assistant", msgs.getJSONObject(1).getString("role"))
+            val report = PartFinder.lastReport
+            assertTrue(report, "stop_reason=pause_turn" in report && "answer 2 (resumed)" in report && "picked: name=\"Kohler Highline\"" in report)
         }
     }
 
@@ -95,6 +97,8 @@ class PartFinderTest {
             fail("should have failed")
         } catch (e: PartFinder.Failed) {
             assertTrue(e.message!!, e.message!!.contains("API key"))
+            val report = PartFinder.lastReport
+            assertTrue(report, "http status: 401" in report && "UnauthorizedException" in report && "key: starts sk-ant-" in report)
         }
         }
     }

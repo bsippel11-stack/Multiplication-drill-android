@@ -1183,6 +1183,15 @@ class MainActivity : Activity() {
         col.addView(label("Cost per search, paid from your Claude credits at platform.claude.com (Billing: $5 minimum). " +
             "Haiku is plenty for finding the cheapest of something; Sonnet is better at picking the exact right model. " +
             "Tip: set a monthly spend limit there (Limits) so it can never run away.", 13f))
+        val claudeReport = getSharedPreferences("claude", MODE_PRIVATE).getString("last", "").orEmpty()
+        if (claudeReport.isNotBlank()) {
+            col.addView(label("Last Claude search:", 14f, bold = true), lp(top = 8))
+            col.addView(label(claudeReport.take(3000), 12f).apply { setTextIsSelectable(true) })
+            col.addView(button("Copy this report", filled = false) {
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Claude search report", claudeReport))
+                toast("Copied. You can paste it to Claude.")
+            }, lp(top = 4))
+        }
 
         header("Visits (Upcoming jobs and your calendar)")
         col.addView(label("Google Calendar to put visits in", 13f))

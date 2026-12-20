@@ -44,13 +44,50 @@ Answer with only this JSON, nothing else:
 If you can't find it, give "url": "" and say why in "note".
 """.trimIndent()
 
+    /** Step-by-step report of the last search, for "Copy details". */
+    @Volatile var lastReport: String = ""
+
+    private fun describe(m: Message): String = buildString {
+        append("stop_reason=").append(m.stopReason().map { it.toString() }.orElse("none"))
+        append(" usage=").append(m.usage().toString().replace(Regex("\\s+"), " ").take(300))
+        for (b in m.content()) {
+            append("\n    block: ")
+            when {
+                b.isText() -> append("text: ").append(b.asText().text().take(1500))
+                b.isThinking() -> append("thinking")
+                b.isServerToolUse() -> append("server_tool_use: ").append(b.asServerToolUse()._input().toString().take(300))
+                b.isWebSearchToolResult() -> append("web_search_tool_result: ").append(b.asWebSearchToolResult().content().toString().take(400))
+                else -> append(b.toString().take(200))
+            }
+        }
+    }
+
     /** Runs on a background thread (it waits on the network). */
     fun find(apiKey: String, model: String, request: String, baseUrl: String? = null): Pick {
-        val client = AnthropicOkHttpClient.builder()
-            .apiKey(apiKey)
-            .timeout(Duration.ofSeconds(90))
-            .apply { if (baseUrl != null) baseUrl(baseUrl) }
-            .build()
+        val log = StringBuilder()
+        val t0 = System.currentTimeMillis()
+        fun note(s: String) { log.append("[").append((System.currentTimeMillis() - t0) / 100 / 10.0).append("s] ").append(s).append('\n') }
+        note("Claude part search · app ${BuildConfig.VERSION_NAME} · model $model")
+        note("request: \"$request\"")
+        note("key: ${if (apiKey.startsWith("sk-ant-")) "starts sk-ant-" else "DOESN'T start with sk-ant-"}, ${apiKey.length} characters")
+        fun fail(msg: String, e: Throwable? = null): Nothing {
+            if (e != null) {
+                note("error: ${e.javaClass.name}: ${e.message}")
+                if (e is AnthropicServiceException) note("http status: ${e.statusCode()}")
+                e.stackTrace.take(10).forEach { log.append("    at ").append(it).append('\n') }
+                e.cause?.let { note("caused by: ${it.javaClass.name}: ${it.message}") }
+            }
+            note("result: $msg")
+            lastReport = log.toString()
+            throw Failed(msg)
+        }
+        val client = try {
+            AnthropicOkHttpClient.builder()
+                .apiKey(apiKey)
+                .timeout(Duration.ofSeconds(90))
+                .apply { if (baseUrl != null) baseUrl(baseUrl) }
+                .build()
+        } catch (e: Throwable) { fail("Couldn't start the Claude connection.", e) }
         try {
             val params = MessageCreateParams.builder()
                 .model(model)
@@ -62,7 +99,9 @@ If you can't find it, give "url": "" and say why in "note".
                     .allowedDomains(listOf("homedepot.com", "ferguson.com"))
                     .build())
                 .addUserMessage(request)
+            note("sending…")
             var response: Message = client.messages().create(params.build())
+            note("answer 1: " + describe(response))
             // A long search can pause; send it back as it is and the search picks up where it was.
             var resumes = 0
             while (response.stopReason().orElse(null) == StopReason.PAUSE_TURN && resumes < 4) {
@@ -70,31 +109,40 @@ If you can't find it, give "url": "" and say why in "note".
                 response.container().ifPresent { params.container(it.id()) }
                 response = client.messages().create(params.build())
                 resumes++
+                note("answer ${resumes + 1} (resumed): " + describe(response))
             }
             when (response.stopReason().orElse(null)) {
-                StopReason.REFUSAL -> throw Failed("Claude wouldn't search for that. Try wording it differently.")
-                StopReason.PAUSE_TURN -> throw Failed("The search took too long. Try again, or say it more simply.")
+                StopReason.REFUSAL -> fail("Claude wouldn't search for that. Try wording it differently.")
+                StopReason.PAUSE_TURN -> fail("The search took too long. Try again, or say it more simply.")
+                StopReason.MAX_TOKENS -> fail("Claude's answer was cut off. Try again.")
                 else -> {}
             }
             val text = response.content().mapNotNull { b -> b.text().orElse(null)?.text() }.joinToString("\n")
-            return parse(text) ?: throw Failed("Couldn't understand Claude's answer. Try again.")
+            val pick = parse(text) ?: fail("Couldn't understand Claude's answer. Try again.")
+            note("picked: name=\"${pick.name}\" store=${pick.shop} url=${pick.url.ifEmpty { "(none)" }} price=${pick.price} note=\"${pick.note}\"")
+            lastReport = log.toString()
+            return pick
+        } catch (e: Failed) {
+            throw e
         } catch (e: UnauthorizedException) {
-            throw Failed("The Claude API key isn't right. Check it in Settings.")
+            fail("The Claude API key isn't right. Check it in Settings.", e)
         } catch (e: PermissionDeniedException) {
-            throw Failed("That API key can't use Claude: ${e.message}")
+            fail("That API key can't use Claude: ${e.message}", e)
         } catch (e: RateLimitException) {
-            throw Failed("Too many searches at once. Wait a minute and try again.")
+            fail("Too many searches at once. Wait a minute and try again.", e)
         } catch (e: OverloadedException) {
-            throw Failed("Claude is busy right now. Try again in a minute.")
+            fail("Claude is busy right now. Try again in a minute.", e)
         } catch (e: BadRequestException) {
             val m = e.message.orEmpty()
-            throw Failed(if ("credit balance" in m) "Out of Claude credits. Add some at platform.claude.com › Billing." else "Claude said: $m")
+            fail(if ("credit balance" in m) "Out of Claude credits. Add some at platform.claude.com › Billing." else "Claude said: $m", e)
         } catch (e: AnthropicServiceException) {
-            throw Failed("Claude had a problem: ${e.message}")
+            fail("Claude had a problem: ${e.message}", e)
         } catch (e: AnthropicIoException) {
-            throw Failed("No connection to Claude. Check the internet.")
+            fail("No connection to Claude. Check the internet.", e)
+        } catch (e: Throwable) {
+            fail("Something went wrong in the app: ${e.javaClass.simpleName}: ${e.message}", e)
         } finally {
-            client.close()
+            runCatching { client.close() }
         }
     }
 

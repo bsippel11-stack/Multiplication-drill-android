@@ -11,8 +11,8 @@ android {
         applicationId = "com.sippel.invoice"
         minSdk = 29
         targetSdk = 35
-        versionCode = 20
-        versionName = "2.18"
+        versionCode = 21
+        versionName = "2.19"
     }
     signingConfigs {
         // The repo's shared key, so new builds install over old ones.
@@ -23,6 +23,7 @@ android {
             keyPassword = "android"
         }
     }
+    buildFeatures { buildConfig = true }
     buildTypes {
         // Shrinks the Claude SDK (about 60 MB of generated code) to what the app uses, with the SDK's own rules.
         getByName("debug") {
