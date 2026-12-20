@@ -482,14 +482,7 @@ class MainActivity : Activity() {
             result.addView(label("Saved in Downloads › Sippel Invoices. " +
                 if (settings.sheetUrl.isBlank()) "Connect the Google Sheet in Settings to keep a copy there."
                 else "Goes to the Google Sheet when there's internet.", 14f))
-            val phone = (store.job(j.id) ?: j).invoice.phone.trim()
-            if (phone.isNotEmpty()) {
-                result.addView(button("💬 Text it to $phone", filled = true) { send(j, byText = true) }, lp(top = 8))
-                result.addView(button("Email or another app", filled = false) { send(j, byText = false) }, lp(top = 6))
-            } else {
-                result.addView(label("No phone number above, so pick who to send it to.", 13f), lp(top = 6))
-                result.addView(button("Send to customer", filled = true) { send(j, byText = false) }, lp(top = 6))
-            }
+            result.addView(button("Send to customer", filled = true) { send(j) }, lp(top = 8))
             result.addView(button("Open PDF", filled = false) { open(j) }, lp(top = 6))
         }
         if (job.pdfAt > 0 && job.pdfUri.isNotEmpty()) showResult(job)
@@ -651,41 +644,19 @@ class MainActivity : Activity() {
         return uri
     }
 
-    /**
-     * Opens the phone's texting app on a new message to the customer's number with the PDF
-     * attached (or the share list, to email it or use another app).
-     */
-    private fun send(saved: Job, byText: Boolean) {
+    private fun send(saved: Job) {
         leaving?.invoke() // so a phone number typed after making the PDF is used
         val job = store.job(saved.id) ?: saved
         val inv = job.invoice
         val uri = Uri.parse(job.pdfUri)
-        val phone = inv.phone.trim()
-        val message = "Hi ${inv.name.trim().substringBefore(' ')}, here is your ${inv.kind.lowercase()} from Sippel Plumbing. Thank you!"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
             clipData = ClipData.newUri(contentResolver, job.pdfName, uri)
             putExtra(Intent.EXTRA_SUBJECT, "Sippel Plumbing ${inv.kind.lowercase()}")
-            putExtra(Intent.EXTRA_TEXT, message)
-            putExtra("sms_body", message)
-            if (phone.isNotEmpty()) {
-                // The names texting apps look for to fill in who it goes to.
-                putExtra("address", phone)
-                putExtra(Intent.EXTRA_PHONE_NUMBER, phone)
-            }
+            putExtra(Intent.EXTRA_TEXT, "Hi ${inv.name.trim().substringBefore(' ')}, here is your ${inv.kind.lowercase()} from Sippel Plumbing. Thank you!")
+            if (inv.phone.isNotBlank()) putExtra("address", inv.phone.trim())
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        if (byText) {
-            val sms = android.provider.Telephony.Sms.getDefaultSmsPackage(this)
-            if (sms != null) {
-                try {
-                    startActivity(Intent(intent).setPackage(sms))
-                    // In case the texting app doesn't fill in the number, it's ready to paste.
-                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Phone", phone))
-                    return
-                } catch (e: ActivityNotFoundException) { /* fall through to the share list */ }
-            }
         }
         startActivity(Intent.createChooser(intent, "Send to customer"))
     }
