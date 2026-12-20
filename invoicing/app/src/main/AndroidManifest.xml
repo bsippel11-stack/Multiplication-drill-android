@@ -42,6 +42,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Checks part prices on Home Depot's and Ferguson's sites. -->
+        <activity
+            android:name=".PriceActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Tapping an address in a text offers "Sippel Plumbing" next to Maps. Sharing or
              selecting a text's words works too. -->
         <activity

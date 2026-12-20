@@ -1,0 +1,515 @@
+package com.sippel.invoice
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import java.util.Locale
+
+/**
+ * Prices a part, or a product with its fittings, when you ask: opens each product's page at
+ * Home Depot or Ferguson (no login), reads the price off it, adds McHenry County tax and gives you
+ * one number. The first time for a product, you pick it from the store's search; after that it's
+ * looked up in the background.
+ */
+class PriceActivity : Activity() {
+
+    private val main = Handler(Looper.getMainLooper())
+    private val settings by lazy { Settings(this) }
+    private val brand = Color.rgb(0x1D, 0x4E, 0x89)
+    private val accent = Color.rgb(0x2E, 0x7D, 0x32)
+    private val soft = Color.argb(0x22, 0x80, 0x80, 0x80)
+
+    private lateinit var title: TextView
+    private lateinit var info: TextView
+    private lateinit var buttons: LinearLayout
+    private lateinit var frame: FrameLayout
+    private lateinit var web: WebView
+    private lateinit var cover: LinearLayout
+    private lateinit var coverText: TextView
+
+    /** What's being priced, and what's been priced so far (same order). */
+    private var parts: List<Parts.Part> = emptyList()
+    private var priced: MutableList<Parts.Priced?> = mutableListOf()
+    private var heading = ""
+    private var describe = ""
+
+    /** Called with what the price script found on the page, while waiting for one. */
+    private var onPage: (() -> Unit)? = null
+    private var poll: Runnable? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        title = TextView(this).apply { textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(brand) }
+        info = TextView(this).apply { textSize = 15f; setPadding(0, dp(4), 0, dp(4)) }
+        buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(6))
+            addView(title); addView(info); addView(buttons)
+        }
+        web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) { onPage?.invoke() }
+            }
+        }
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        coverText = TextView(this).apply { textSize = 17f; gravity = Gravity.CENTER; setPadding(dp(20), dp(12), dp(20), dp(12)) }
+        cover = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(resolveBackground())
+            isClickable = true
+            addView(ProgressBar(this@PriceActivity))
+            addView(coverText)
+            addView(button("Show the page", filled = false) { cover.visibility = View.GONE })
+        }
+        frame = FrameLayout(this).apply {
+            addView(web, FrameLayout.LayoutParams(-1, -1))
+            addView(cover, FrameLayout.LayoutParams(-1, -1))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(top, LinearLayout.LayoutParams(-1, -2))
+            addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        setContentView(root)
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsets.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            WindowInsets.CONSUMED
+        }
+
+        when (intent.getStringExtra(EXTRA_MODE)) {
+            MODE_BROWSE -> browse(intent.getStringExtra(EXTRA_URL) ?: "https://www.homedepot.com/")
+            MODE_NEW -> withTax { newPart() }
+            MODE_PART -> withTax { onePart(intent.getStringExtra(EXTRA_KEY).orEmpty()) }
+            else -> withTax { askProduct(intent.getIntExtra(EXTRA_PRODUCT, -1)) }
+        }
+    }
+
+    override fun onDestroy() {
+        stopPolling()
+        web.destroy()
+        super.onDestroy()
+    }
+
+    @Deprecated("Back button")
+    override fun onBackPressed() {
+        if (cover.visibility != View.VISIBLE && web.visibility == View.VISIBLE && web.canGoBack()) web.goBack()
+        else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    private fun resolveBackground(): Int {
+        val tv = TypedValue()
+        return if (theme.resolveAttribute(android.R.attr.colorBackground, tv, true)) tv.data else Color.WHITE
+    }
+
+    // ---- Starting points ----
+
+    /** Just the store's site, e.g. to set your Home Depot store (it's remembered in cookies). */
+    private fun browse(url: String) {
+        title.text = "Store website"
+        info.text = "Pick your store on the site (Home Depot: top of the page). The app uses that store's prices."
+        setButtons("Done" to { finish() })
+        cover.visibility = View.GONE
+        web.loadUrl(url)
+    }
+
+    /** Asks the tax rate the first time; McHenry County's is filled in. */
+    private fun withTax(then: () -> Unit) {
+        if (Parts.taxRate(settings.taxRate) != null) { then(); return }
+        val e = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(Parts.DEFAULT_TAX)
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this).setTitle("Sales tax rate (%)")
+            .setMessage("McHenry County is 7.0% (Illinois 6.25% + RTA 0.75%). Check a receipt and change it if your store charges more. You can change it later in Settings.")
+            .setView(e)
+            .setPositiveButton("OK") { _, _ ->
+                settings.taxRate = (Parts.taxRate(e.text.toString()) ?: 7.0).toString()
+                then()
+            }
+            .setNegativeButton("Cancel") { _, _ -> finish() }
+            .setCancelable(false).show()
+    }
+
+    private fun askProduct(index: Int) {
+        val product = Parts.PRODUCTS.getOrNull(index)
+        if (product == null) {
+            AlertDialog.Builder(this).setTitle("Price what?")
+                .setItems(Parts.PRODUCTS.map { it.name }.toTypedArray()) { _, i -> askProduct(i) }
+                .setOnCancelListener { finish() }.show()
+            return
+        }
+        title.text = product.name
+        info.text = ""
+        cover.visibility = View.GONE
+        ask(product, mutableMapOf())
+    }
+
+    /** One question at a time; then prices the product and what goes with it. */
+    private fun ask(product: Parts.Product, answers: MutableMap<String, String>) {
+        val q = product.next(answers)
+        if (q == null) {
+            heading = product.name
+            describe = product.parts(answers).first().name
+            start(product.parts(answers))
+            return
+        }
+        AlertDialog.Builder(this).setTitle("${product.name}: ${q.title.lowercase()}")
+            .setItems(q.options.toTypedArray()) { _, i -> answers[q.title] = q.options[i]; ask(product, answers) }
+            .setOnCancelListener { finish() }.show()
+    }
+
+    /** A part on your list: check its price now. */
+    private fun onePart(key: String) {
+        val l = Parts.link(this, key) ?: run { finish(); return }
+        val name = Parts.label(key, l)
+        heading = name
+        describe = name
+        start(listOf(Parts.Part(key, name, 1, name, l.shop)))
+    }
+
+    /** A part of your own: name it, pick the store, find it once. */
+    private fun newPart() {
+        title.text = "Add a part"
+        cover.visibility = View.GONE
+        val e = EditText(this).apply {
+            hint = "e.g. 1/2 in. SharkBite coupling"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        AlertDialog.Builder(this).setTitle("What part?").setView(e)
+            .setPositiveButton("Next") { _, _ ->
+                val name = e.text.toString().trim()
+                if (name.isEmpty()) { finish(); return@setPositiveButton }
+                pickShop(name) { shop ->
+                    val key = Parts.FAVORITE + name
+                    Parts.forget(this, listOf(key))
+                    heading = name
+                    describe = name
+                    start(listOf(Parts.Part(key, name, 1, name, shop)))
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ -> finish() }
+            .setCancelable(false).show()
+    }
+
+    private fun pickShop(name: String, then: (Parts.Shop) -> Unit) {
+        val shops = Parts.Shop.entries
+        AlertDialog.Builder(this).setTitle("Where do you buy $name?")
+            .setItems(shops.map { it.title }.toTypedArray()) { _, i -> then(shops[i]) }
+            .setOnCancelListener { finish() }.show()
+    }
+
+    // ---- Pricing, one part at a time ----
+
+    private fun start(list: List<Parts.Part>) {
+        parts = list
+        priced = MutableList(list.size) { null }
+        next()
+    }
+
+    /** Prices the first part not done yet; shows the total when all are. */
+    private fun next() {
+        val i = priced.indexOfFirst { it == null }
+        if (i < 0) { results(); return }
+        val part = parts[i]
+        val link = Parts.link(this, part.key)
+        if (link != null) fetch(i, link)
+        else if (part.shop == null) pickShop(part.name) { s -> find(i, s) }
+        else find(i, part.shop)
+    }
+
+    private fun step(i: Int) = if (parts.size > 1) " (${i + 1} of ${parts.size})" else ""
+
+    /** Opens the product page you picked before, out of sight, and reads the price. */
+    private fun fetch(i: Int, link: Parts.Link) {
+        val part = parts[i]
+        val shop = link.shop ?: Parts.shopOf(link.url)
+        title.text = heading
+        info.text = "Checking ${part.name}${step(i)}…"
+        coverText.text = "Checking the price at ${shop?.title ?: "the store"}…\n${part.name}"
+        cover.visibility = View.VISIBLE
+        setButtons("Cancel" to { finish() })
+        val started = System.currentTimeMillis()
+        load(link.url) { found ->
+            val price = found?.price
+            if (price != null) {
+                Parts.saveLink(this, part.key, link.copy(price = price, at = System.currentTimeMillis(),
+                    title = found.title.ifBlank { link.title }, name = link.name.ifBlank { part.name }))
+                priced[i] = Parts.Priced(part, price, found.title.ifBlank { link.title }, shop)
+                next()
+                true
+            } else if (System.currentTimeMillis() - started > TIMEOUT) {
+                cover.visibility = View.GONE
+                info.text = "Couldn't read the price of ${part.name} by itself. Find it on the page and type it in" +
+                    (link.price?.let { " (last time: ${Parts.money(it)})" } ?: "") + "."
+                setButtons(
+                    "Type the price" to { typePrice(i, found?.guess ?: link.price, shop, linked = link) },
+                    "Pick another product" to { Parts.forget(this, listOf(part.key)); next() },
+                )
+                true
+            } else false
+        }
+    }
+
+    /** The store's search, for you to open the right product the first time. */
+    private fun find(i: Int, shop: Parts.Shop) {
+        val part = parts[i]
+        title.text = "Find: ${part.name}" + (if (part.qty > 1) " (you need ${part.qty})" else "")
+        info.text = "${shop.title}${step(i)}: open the right product, then tap Use this product. The app remembers it."
+        cover.visibility = View.GONE
+        stopPolling()
+        onPage = null
+        web.loadUrl(shop.searchUrl(part.query))
+        setButtons(
+            "Use this product" to {
+                read { found ->
+                    val p = found?.price
+                    if (p != null) {
+                        AlertDialog.Builder(this).setTitle("Use this one?")
+                            .setMessage("${found.title}\n\n${Parts.money(p)} each")
+                            .setPositiveButton("Use it") { _, _ -> keep(i, p, found.title, shop) }
+                            .setNeutralButton("Type the price") { _, _ -> typePrice(i, p, shop) }
+                            .setNegativeButton("Back", null).show()
+                    } else typePrice(i, found?.guess, shop,
+                        "Couldn't read a price on this page. If it's the product's page, type its price; otherwise open the product first.")
+                }
+            },
+            "Skip" to { skip(i) },
+        )
+    }
+
+    /** Remembers the page now showing as this part's product, at this price. */
+    private fun keep(i: Int, price: Double, pageTitle: String, shop: Parts.Shop?) {
+        val part = parts[i]
+        val url = web.url.orEmpty()
+        val s = Parts.shopOf(url) ?: shop
+        Parts.saveLink(this, part.key, Parts.Link(url, pageTitle.ifBlank { web.title.orEmpty() }, s, price,
+            System.currentTimeMillis(), part.name))
+        priced[i] = Parts.Priced(part, price, pageTitle, s)
+        next()
+    }
+
+    /** Asks for the price by hand. [linked]: the saved product (its page couldn't be read); else the page showing now is kept. */
+    private fun typePrice(i: Int, guess: Double?, shop: Parts.Shop?, message: String? = null, linked: Parts.Link? = null) {
+        val e = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "Price each"
+            guess?.let { setText(String.format(Locale.US, "%.2f", it)); setSelection(text.length) }
+        }
+        AlertDialog.Builder(this).setTitle("${parts[i].name}: price each")
+            .apply { if (message != null) setMessage(message) }
+            .setView(e)
+            .setPositiveButton("OK") { _, _ ->
+                val p = e.text.toString().replace("$", "").replace(",", "").toDoubleOrNull() ?: return@setPositiveButton
+                if (p <= 0) return@setPositiveButton
+                if (linked != null) {
+                    Parts.saveLink(this, parts[i].key, linked.copy(price = p, at = System.currentTimeMillis()))
+                    priced[i] = Parts.Priced(parts[i], p, linked.title, linked.shop ?: shop)
+                    next()
+                } else keep(i, p, web.title.orEmpty(), shop)
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun skip(i: Int) {
+        priced[i] = Parts.Priced(parts[i], 0.0, "skipped", null)
+        next()
+    }
+
+    /** Loads [url] and keeps reading it every second until [done] says it's had enough. */
+    private fun load(url: String, done: (Parts.Found?) -> Boolean) {
+        stopPolling()
+        var finished = false
+        onPage = {
+            if (!finished && poll == null) {
+                val r = object : Runnable {
+                    override fun run() {
+                        read { f ->
+                            if (finished) return@read
+                            if (done(f)) { finished = true; stopPolling() } else main.postDelayed(this, 1000)
+                        }
+                    }
+                }
+                poll = r
+                main.postDelayed(r, 800)
+            }
+        }
+        web.loadUrl(url)
+        // In case the page never says it's finished.
+        main.postDelayed({ if (!finished && poll == null) onPage?.invoke() }, 8000)
+    }
+
+    private fun stopPolling() {
+        poll?.let { main.removeCallbacks(it) }
+        poll = null
+    }
+
+    private fun read(got: (Parts.Found?) -> Unit) = web.evaluateJavascript(Parts.PRICE_SCRIPT) { got(Parts.parseFound(it)) }
+
+    // ---- The total ----
+
+    private fun results() {
+        stopPolling()
+        onPage = null
+        web.stopLoading()
+        val lines = priced.filterNotNull()
+        val rate = Parts.taxRate(settings.taxRate) ?: 7.0
+        val t = Parts.totals(lines, rate)
+        title.text = heading
+        info.text = ""
+        buttons.removeAllViews()
+        cover.visibility = View.VISIBLE
+        cover.removeAllViews()
+        cover.gravity = Gravity.TOP
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(24)) }
+        cover.addView(ScrollView(this).apply { addView(col) }, LinearLayout.LayoutParams(-1, -1))
+
+        fun text(s: String, size: Float, bold: Boolean = false, color: Int? = null) = TextView(this).apply {
+            text = s; textSize = size
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+            color?.let { setTextColor(it) }
+            setPadding(0, dp(3), 0, dp(3))
+        }
+        for ((i, p) in priced.withIndex()) {
+            p ?: continue
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(soft) }
+                setOnClickListener { relink(i) }
+            }
+            val qty = if (p.part.qty > 1) "${p.part.qty} × " else ""
+            row.addView(text(qty + p.part.name, 16f, bold = true))
+            row.addView(text(
+                if (p.title == "skipped") "Skipped" else
+                    "${Parts.money(p.each)}${if (p.part.qty > 1) " each = ${Parts.money(p.each * p.part.qty)}" else ""}" +
+                        (p.shop?.let { " · ${it.title}" } ?: ""), 15f))
+            if (p.title.isNotBlank() && p.title != "skipped") row.addView(text(p.title, 12f))
+            col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        }
+        col.addView(text("Tap a part to pick a different product.", 13f))
+        col.addView(text("Parts: ${Parts.money(t.subtotal)}", 16f), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        col.addView(text("Tax ${trim(rate)}%: ${Parts.money(t.tax)}", 16f))
+        col.addView(text("Total: ${Parts.money(t.total)}", 26f, bold = true, color = brand))
+
+        val amount = String.format(Locale.US, "%.2f", t.total)
+        val line = "Materials: $describe"
+        fun done(action: String) {
+            setResult(RESULT_OK, Intent().putExtra(RESULT_DESCRIPTION, line).putExtra(RESULT_AMOUNT, amount)
+                .putExtra(RESULT_ACTION, action))
+            finish()
+        }
+        fun add(b: Button) = col.addView(b, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(8) })
+        if (intent.getBooleanExtra(EXTRA_FOR_JOB, false)) {
+            add(button("Add as a line on the invoice", filled = true) { done(ACTION_LINE) })
+            add(button("Add to the job's expenses", filled = false) { done(ACTION_EXPENSES) })
+        } else {
+            add(button("Start an invoice with this", filled = true) { done(ACTION_NEW) })
+        }
+        add(button("Pick different products", filled = false) {
+            Parts.forget(this, parts.map { it.key }.filterNot { it.startsWith(Parts.FAVORITE) })
+            restart()
+        })
+        add(button("Done", filled = false) { finish() })
+    }
+
+    /** Picks a different product for one line, then back to the total. */
+    private fun relink(i: Int) {
+        Parts.forget(this, listOf(parts[i].key))
+        priced[i] = null
+        restoreCover()
+        next()
+    }
+
+    private fun restart() {
+        restoreCover()
+        priced = MutableList(parts.size) { null }
+        next()
+    }
+
+    /** Puts the "Checking…" cover back after the results replaced it. */
+    private fun restoreCover() {
+        cover.removeAllViews()
+        cover.gravity = Gravity.CENTER
+        cover.addView(ProgressBar(this))
+        cover.addView(coverText)
+        cover.addView(button("Show the page", filled = false) { cover.visibility = View.GONE })
+        cover.visibility = View.GONE
+    }
+
+    private fun trim(d: Double) = if (d == Math.floor(d)) d.toInt().toString() else d.toString()
+
+    // ---- Small helpers ----
+
+    private fun setButtons(vararg b: Pair<String, () -> Unit>) {
+        buttons.removeAllViews()
+        b.forEachIndexed { i, (t, f) ->
+            buttons.addView(button(t, filled = i == 0) { f() },
+                LinearLayout.LayoutParams(0, dp(50), 1f).apply { if (i > 0) marginStart = dp(6) })
+        }
+    }
+
+    private fun button(text: String, filled: Boolean, onClick: () -> Unit) = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        textSize = 15f
+        if (filled) {
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(accent) }
+            setTextColor(Color.WHITE)
+        }
+        setOnClickListener { onClick() }
+    }
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    companion object {
+        const val EXTRA_MODE = "mode"
+        const val EXTRA_PRODUCT = "product"
+        const val EXTRA_KEY = "key"
+        const val EXTRA_URL = "url"
+        const val EXTRA_FOR_JOB = "forJob"
+        const val MODE_PRODUCT = "product"
+        const val MODE_PART = "part"
+        const val MODE_NEW = "new"
+        const val MODE_BROWSE = "browse"
+        const val RESULT_DESCRIPTION = "description"
+        const val RESULT_AMOUNT = "amount"
+        const val RESULT_ACTION = "action"
+        const val ACTION_LINE = "line"
+        const val ACTION_EXPENSES = "expenses"
+        const val ACTION_NEW = "new"
+        private const val TIMEOUT = 25_000L
+    }
+}

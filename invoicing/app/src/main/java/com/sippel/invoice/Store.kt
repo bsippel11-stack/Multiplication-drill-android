@@ -191,6 +191,10 @@ class Settings(context: Context) {
     var homeLon: Double
         get() = p.getString("homeLon", null)?.toDoubleOrNull() ?: HOME_LON
         set(v) = p.edit().putString("homeLon", v.toString()).apply()
+    /** Sales tax % on parts ("" until asked; McHenry County is 7.0). */
+    var taxRate: String
+        get() = p.getString("taxRate", "") ?: ""
+        set(v) = p.edit().putString("taxRate", v.trim()).apply()
     var lastSync: String
         get() = p.getString("lastSync", "") ?: ""
         set(v) = p.edit().putString("lastSync", v).apply()

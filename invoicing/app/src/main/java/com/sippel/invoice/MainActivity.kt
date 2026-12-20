@@ -250,7 +250,8 @@ class MainActivity : Activity() {
         }, "🚗 Start a trip" to { startErrand() })
         row("⛽ Log gas" to { show({ logScreen(LogKind.GAS, null) }) },
             "🔧 Car repair" to { show({ logScreen(LogKind.REPAIR, null) }) })
-        col.addView(button("Trips, gas & repairs", filled = false) { show({ historyScreen() }) }, lp(top = 6))
+        row("💲 Parts & prices" to { show({ partsScreen(null) }) },
+            "Trips, gas & repairs" to { show({ historyScreen() }) })
 
         header("Jobs")
         val jobs = store.jobs()
@@ -390,6 +391,7 @@ class MainActivity : Activity() {
         }
         inv.items.forEach(::addLine)
         col.addView(button("+ Add a line", filled = false) { addLine(Item()) }, lp(top = 4))
+        col.addView(button("💲 Price parts (Home Depot / Ferguson)", filled = false) { show({ partsScreen(id) }) }, lp(top = 4))
         col.addView(label("Tap ▾ for standard items: fills in the last price you charged (and your price for a second one). " +
             "The same item on two lines prints as one line with Qty 2.", 13f))
 
@@ -527,6 +529,100 @@ class MainActivity : Activity() {
 
         leaving = { save() }
     }
+
+    /**
+     * Parts & prices: price a water heater, disposal or sump pump with its fittings, or any part
+     * on your list (search it), or add one. [forJob]: the job to put the cost on.
+     */
+    private fun partsScreen(forJob: String?) {
+        priceJob = forJob
+        page("Parts & prices")
+        fun price(i: Intent) {
+            if (forJob != null) i.putExtra(PriceActivity.EXTRA_FOR_JOB, true)
+            @Suppress("DEPRECATION") startActivityForResult(i, REQ_PRICE)
+        }
+        fun intent(mode: String) = Intent(this, PriceActivity::class.java).putExtra(PriceActivity.EXTRA_MODE, mode)
+        header("Price with fittings and tax")
+        for ((i, p) in Parts.PRODUCTS.withIndex()) {
+            val extras = p.extras.joinToString(", ") { (if (it.qty > 1) "${it.qty} × " else "") + it.name }
+            col.addView(button(p.name + (if (extras.isNotEmpty()) "  (+ fittings)" else ""), filled = i == 0, color = accent) {
+                price(intent(PriceActivity.MODE_PRODUCT).putExtra(PriceActivity.EXTRA_PRODUCT, i))
+            }, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(6) })
+            if (extras.isNotEmpty()) col.addView(label("Adds $extras", 13f))
+        }
+        col.addView(label("Rheem and InSinkErator from Home Depot; Bradford White and Zoeller from Ferguson (no login). " +
+            "Tax: ${Parts.taxRate(settings.taxRate)?.let { "$it%" } ?: "asked the first time"}.", 13f), lp(top = 4))
+
+        header("My parts")
+        val search = field("Search my parts (e.g. pvc 1-1/2, valve)", InputType.TYPE_CLASS_TEXT, "")
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(list)
+        val all = Parts.all(this)
+        fun draw() {
+            list.removeAllViews()
+            val q = search.text.toString().trim()
+            val shown = all.filter { (k, l) -> q.isEmpty() || Parts.matches(k, l, q) }
+            if (all.isEmpty()) list.addView(label("Parts you price show up here, with their last price. Tap one to check it again.", 14f))
+            else if (shown.isEmpty()) list.addView(label("Nothing matches \"$q\".", 14f))
+            for ((k, l) in shown) {
+                val c = card()
+                c.addView(label(Parts.label(k, l), 16f, bold = true))
+                c.addView(label((l.price?.let { Parts.money(it) } ?: "No price yet") +
+                    (l.shop?.let { " · ${it.title}" } ?: "") + (if (l.at > 0) " · ${dateOf(l.at)}" else ""), 14f))
+                c.setOnClickListener { price(intent(PriceActivity.MODE_PART).putExtra(PriceActivity.EXTRA_KEY, k)) }
+                c.setOnLongClickListener {
+                    confirm("Remove \"${Parts.label(k, l)}\" from your parts?", "Remove") {
+                        Parts.forget(this, listOf(k)); current()
+                    }
+                    true
+                }
+                list.addView(c, lp(top = 6))
+            }
+        }
+        search.addTextChangedListener(watcher { draw() })
+        draw()
+        col.addView(button("+ Add a part", filled = false) { price(intent(PriceActivity.MODE_NEW)) }, lp(top = 8))
+        col.addView(label("Tap a part to get today's price. Press and hold to remove it.", 13f))
+    }
+
+    /** What PriceActivity sent back: a line or an expense for [priceJob], or a new invoice. */
+    private fun onPriced(data: Intent) {
+        val desc = data.getStringExtra(PriceActivity.RESULT_DESCRIPTION) ?: return
+        val amount = data.getStringExtra(PriceActivity.RESULT_AMOUNT) ?: return
+        val action = data.getStringExtra(PriceActivity.RESULT_ACTION)
+        val id = priceJob
+        if (action == PriceActivity.ACTION_NEW || id == null) {
+            val items = listOf(Item(desc, amount)) + List(Invoice.MIN_ITEMS - 1) { Item() }
+            val j = store.create(Job(invoice = Invoice(items = items)))
+            show({ jobScreen(j.id) })
+            return
+        }
+        leaving?.invoke()
+        val job = store.job(id) ?: return
+        val inv = job.invoice
+        val next = if (action == PriceActivity.ACTION_EXPENSES) {
+            val old = inv.expenses.trim()
+            val n = old.removePrefix("$").replace(",", "").toDoubleOrNull()
+            val a = amount.toDouble()
+            inv.copy(expenses = when {
+                old.isEmpty() -> amount
+                n != null -> String.format(java.util.Locale.US, "%.2f", n + a)
+                else -> "$old + $$amount"
+            })
+        } else {
+            val items = inv.items.toMutableList()
+            val blank = items.indexOfFirst { it.description.isBlank() && it.amount.isBlank() }
+            if (blank >= 0) items[blank] = Item(desc, amount) else items += Item(desc, amount)
+            inv.copy(items = items)
+        }
+        store.put(job.copy(invoice = next, updated = System.currentTimeMillis()))
+        if (job.pdfAt > 0) Sync.schedule(this)
+        leaving = null
+        goBack()
+        toast(if (action == PriceActivity.ACTION_EXPENSES) "Added $$amount to expenses" else "Added the line: $$amount")
+    }
+
+    private var priceJob: String? = null
 
     /**
      * Past customers from the job history: the one nearest to where you are first (if within a
@@ -878,6 +974,23 @@ class MainActivity : Activity() {
             "Every tab (2023, 2024…) is read and the same customer across tabs is merged into one. " +
             "Import again any time; it replaces the list.", 13f))
 
+        header("Parts prices")
+        col.addView(label("Sales tax %", 13f))
+        val tax = field("Sales tax % (McHenry County: 7.0)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+            settings.taxRate.ifEmpty { Parts.DEFAULT_TAX })
+        col.addView(label("McHenry County: Illinois 6.25% + RTA 0.75% = 7.0%. If a store's receipt shows more (some towns add a local tax), put that here.", 13f))
+        col.addView(button("Set my Home Depot store", filled = false) {
+            startActivity(Intent(this, PriceActivity::class.java).putExtra(PriceActivity.EXTRA_MODE, PriceActivity.MODE_BROWSE)
+                .putExtra(PriceActivity.EXTRA_URL, "https://www.homedepot.com/"))
+        }, lp(top = 4))
+        val linked = label("${Parts.linkedCount(this)} products linked.", 14f)
+        col.addView(linked)
+        col.addView(button("Forget all product links", filled = false) {
+            confirm("Forget every product you've picked? You'll pick each one again next time you price it.", "Forget") {
+                Parts.forgetAll(this); linked.text = "0 products linked."
+            }
+        }, lp(top = 4))
+
         header("Knowing who texted an address")
         val perms = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(perms)
@@ -941,6 +1054,7 @@ class MainActivity : Activity() {
             settings.payableAddress = address.text.toString().trim().ifEmpty { settings.payableAddress }
             settings.sheetUrl = url.text.toString()
             settings.oldSheetUrl = oldUrl.text.toString()
+            Parts.taxRate(tax.text.toString())?.let { settings.taxRate = it.toString() }
             settings.standardItems = items.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }
                 .ifEmpty { Settings.STANDARD_ITEMS }
             Sync.schedule(this)
@@ -980,6 +1094,7 @@ class MainActivity : Activity() {
     @Deprecated("File picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PRICE && resultCode == RESULT_OK && data != null) { onPriced(data); return }
         val uri = data?.data ?: return
         if (requestCode == REQ_FILE && resultCode == RESULT_OK) onFilePicked?.invoke(uri)
     }
@@ -1127,6 +1242,7 @@ class MainActivity : Activity() {
         const val EXTRA_JOB = "job"
         private const val REQ_PERMS = 1
         private const val REQ_FILE = 3
+        private const val REQ_PRICE = 4
 
         const val SETUP_STEPS = "One-time setup, easiest on a computer:\n" +
             "1. Go to sheets.new and name the sheet (e.g. Sippel Plumbing).\n" +

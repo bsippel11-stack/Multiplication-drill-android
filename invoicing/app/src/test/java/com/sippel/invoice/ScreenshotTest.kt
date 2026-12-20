@@ -40,6 +40,11 @@ class ScreenshotTest {
         call("logScreen", LogKind.GAS, null); shoot(a, "gas")
         call("historyScreen"); shoot(a, "history")
         call("settingsScreen"); shoot(a, "settings")
+        Parts.saveLink(app, "Water heater|Rheem|50 gal|Gas|Power vent", Parts.Link("https://www.homedepot.com/p/1", "Rheem Performance 50 gal.",
+            Parts.Shop.HOME_DEPOT, 1849.0, System.currentTimeMillis(), "Rheem 50 gal gas, power vent water heater"))
+        Parts.saveLink(app, Parts.FAVORITE + "1/2 in. SharkBite coupling", Parts.Link("https://www.homedepot.com/p/2", "SharkBite 1/2 in.",
+            Parts.Shop.HOME_DEPOT, 8.98, System.currentTimeMillis(), "1/2 in. SharkBite coupling"))
+        call("partsScreen", null); shoot(a, "parts")
     }
 
     private fun shoot(a: MainActivity, name: String) {
