@@ -78,3 +78,7 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 - From a job: "Add to the quote, then add something else" keeps you on Parts & prices.
 - The price check shows the price, **Your labor** (was Markup; still % or $ added, remembered per category) and the buttons first, right after "Use it"; the parts list is under "What's in it".
 - Expenses: the Car repair button is now "🔧 Car" (fits on one line).
+
+## v2.28: invoice or quote from a text, invite only
+- Sharing a text (or tapping an address) asks **🧾 Invoice** (start the job, navigate, count miles, as before) or **📋 Quote** (a quote, then pick the visit's day and time; no navigation).
+- Job screen: **📨 Send visit invite (no quote)** texts/emails only the calendar invite (asks for the visit time first if there isn't one).

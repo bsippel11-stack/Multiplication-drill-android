@@ -69,7 +69,29 @@ class CaptureActivity : Activity() {
         }
     }
 
+    /** Invoice: you're going there now (navigation and miles). Quote: make the quote and schedule a visit. */
     private fun start(lead: Lead, raw: String) {
+        val who = listOf(lead.name, lead.street).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { raw.take(60) }
+        Problems.step("shared text: invoice or quote? ($who)")
+        AlertDialog.Builder(this)
+            .setTitle(who)
+            .setMessage("Invoice: start the job and navigate there now.\n\nQuote: make a quote and schedule a visit.")
+            .setPositiveButton("🧾 Invoice") { _, _ -> startInvoice(lead, raw) }
+            .setNegativeButton("📋 Quote") { _, _ -> startQuote(lead) }
+            .setNeutralButton("Cancel") { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .show()
+    }
+
+    private fun startQuote(lead: Lead) {
+        val store = Store.get(this)
+        val job = newJob(store, lead).let { j -> j.copy(invoice = j.invoice.copy(kind = Invoice.KINDS[0])).also(store::put) }
+        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_JOB, job.id)
+            .putExtra(MainActivity.EXTRA_SCHEDULE, true))
+        finish()
+    }
+
+    private fun startInvoice(lead: Lead, raw: String) {
         val store = Store.get(this)
         // The same address tapped again within a few minutes: ask before making another invoice.
         val recent = store.jobs().firstOrNull {

@@ -104,7 +104,10 @@ class MainActivity : Activity() {
         // Map positions of past jobs, for suggesting the customer nearby.
         io.execute { runCatching { CaptureActivity.locatePastJobs(this) } }
         val job = intent.getStringExtra(EXTRA_JOB)
-        if (job != null) { show({ home() }, root = true); show({ jobScreen(job) }) } else show({ home() }, root = true)
+        if (job != null) {
+            show({ home() }, root = true); show({ jobScreen(job) })
+            if (intent.getBooleanExtra(EXTRA_SCHEDULE, false)) scheduleVisit(job)
+        } else show({ home() }, root = true)
         Problems.takeCrash(this)?.let { r ->
             AlertDialog.Builder(this).setTitle("The app closed unexpectedly last time")
                 .setMessage(r.lineSequence().filter { it.startsWith("WHERE") || it.startsWith("WHAT") || it.startsWith("WHY") }
@@ -116,7 +119,10 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(EXTRA_JOB)?.let { id -> show({ jobScreen(id) }) }
+        intent.getStringExtra(EXTRA_JOB)?.let { id ->
+            show({ jobScreen(id) })
+            if (intent.getBooleanExtra(EXTRA_SCHEDULE, false)) scheduleVisit(id)
+        }
     }
 
     override fun onResume() {
@@ -358,6 +364,9 @@ class MainActivity : Activity() {
                 current()
             }
         }, LinearLayout.LayoutParams(dp(52), dp(48)))
+        // Just the calendar invite, no quote yet (scheduled, but don't know the work yet).
+        col.addView(button("📨 Send visit invite (no quote)", filled = false) { sendInviteOnly(id) },
+            LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(6) })
 
         header("Customer")
         val name = field("Name", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_PERSON_NAME, inv.name)
@@ -799,6 +808,7 @@ class MainActivity : Activity() {
             if (store.job(id)?.pdfAt ?: 0 > 0) Sync.schedule(this)
             syncCalendar(id, ask = true)
             leaving?.invoke(); leaving = null; current()
+            afterVisit?.let { afterVisit = null; it() }
         }
         lateinit var pickTime: (Int, Int, Int) -> Unit
         pickTime = { y, m, d ->
@@ -1003,6 +1013,38 @@ class MainActivity : Activity() {
         } ?: error("The phone wouldn't let the app write the invite.")
         return uri
     }
+
+    /** Texts or emails the customer only the visit's calendar invite. Asks for the visit first if there isn't one. */
+    private fun sendInviteOnly(id: String) {
+        leaving?.invoke() // so the name and phone typed so far are used
+        val job = store.job(id) ?: return
+        if (job.visitAt <= System.currentTimeMillis()) {
+            toast("Pick the visit's day and time first")
+            afterVisit = { sendInviteOnly(id) }
+            scheduleVisit(id)
+            return
+        }
+        val inv = job.invoice
+        val invite = try { saveInvite(job) } catch (e: Exception) {
+            Problems.show(this, "Couldn't make the invite", "Job screen › Send visit invite", e); return
+        }
+        Problems.step("send visit invite only, job #${job.shownNumber()}")
+        val time = SimpleDateFormat("EEEE, MMM d 'at' h:mm a", Locale.US).format(Date(job.visitAt))
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/calendar"
+            putExtra(Intent.EXTRA_STREAM, invite)
+            clipData = ClipData.newUri(contentResolver, "Visit", invite)
+            putExtra(Intent.EXTRA_SUBJECT, "Sippel Plumbing visit")
+            putExtra(Intent.EXTRA_TEXT, "Hi ${inv.name.trim().substringBefore(' ')}, Sippel Plumbing will see you $time" +
+                (if (inv.fullAddress().isNotBlank()) " at ${inv.fullAddress()}" else "") + ". The calendar invite adds it to your calendar. Thank you!")
+            if (inv.phone.isNotBlank()) putExtra("address", inv.phone.trim())
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(intent, "Send the invite"))
+    }
+
+    /** Runs once after a visit is picked (e.g. send the invite that was waiting for it). */
+    private var afterVisit: (() -> Unit)? = null
 
     private fun send(saved: Job) {
         leaving?.invoke() // so a phone number typed after making the PDF is used
@@ -1622,6 +1664,8 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_JOB = "job"
+        /** With EXTRA_JOB: ask for the visit's day and time right away (a quote started from a text). */
+        const val EXTRA_SCHEDULE = "schedule"
         private const val REQ_PERMS = 1
         private const val REQ_FILE = 3
         private const val REQ_PRICE = 4
