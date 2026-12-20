@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 class PartFinderTest {
 
     /** A one-route HTTP server: [answer] gets each request body, returns (status, body). Closes after each reply. */
-    private class Fake(val answer: (String) -> Pair<Int, String>) : AutoCloseable {
+    internal class Fake(val answer: (String) -> Pair<Int, String>) : AutoCloseable {
         val socket = ServerSocket(0)
         val url = "http://127.0.0.1:${socket.localPort}"
         init {

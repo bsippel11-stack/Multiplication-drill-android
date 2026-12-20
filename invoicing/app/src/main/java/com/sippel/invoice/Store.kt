@@ -115,7 +115,10 @@ class Store private constructor(private val file: File) {
             if (sent[j.id] == j.updated) j.copy(uploaded = maxOf(now, j.updated), driveLink = links[j.id] ?: j.driveLink) else j
         }.toMutableList()
         trips = trips.map { t -> if (sent[t.id] == t.updated) t.copy(uploaded = maxOf(now, t.updated)) else t }.toMutableList()
-        logs = logs.map { l -> if (sent[l.id] == l.updated) l.copy(uploaded = maxOf(now, l.updated)) else l }.toMutableList()
+        logs = logs.map { l ->
+            if (sent[l.id] == l.updated) l.copy(uploaded = maxOf(now, l.updated),
+                values = links[l.id]?.let { l.values + (Receipts.LINK to it) } ?: l.values) else l
+        }.toMutableList()
         save()
     }
 

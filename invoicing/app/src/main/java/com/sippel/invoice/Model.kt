@@ -254,6 +254,14 @@ enum class LogKind(val title: String, val tab: String, val fields: List<LogField
         LogField("category", "Category"),
         LogField("vendor", "Where (store, company)"),
         LogField("notes", "Notes"),
+    )),
+    /** A scanned receipt: Claude fills these in from the photo; the photo goes to Google Drive. */
+    RECEIPT("Receipt", "Receipts", listOf(
+        LogField("store", "Store"),
+        LogField("total", "Total $", number = true, money = true),
+        LogField("job", "For job"),
+        LogField("items", "Items (one per line)"),
+        LogField("notes", "Notes"),
     ));
 
     companion object {

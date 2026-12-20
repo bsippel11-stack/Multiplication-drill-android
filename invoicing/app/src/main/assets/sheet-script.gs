@@ -63,6 +63,11 @@ function doPost(e) {
         values['PDF'] = link;
         links[r.id] = link;
       }
+      if (r.image) {
+        var photo = saveFile('Sippel Receipts', r.imageName || (r.id + '.jpg'), r.image, 'image/jpeg');
+        values['Photo'] = photo;
+        links[r.id] = photo;
+      }
       upsert(tab(r.tab), r.id, values);
     });
     (body['delete'] || []).forEach(function (d) {
@@ -146,6 +151,13 @@ function savePdf(name, base64, oldLink) {
   }
   var blob = Utilities.newBlob(Utilities.base64Decode(base64), 'application/pdf', name);
   return folder.createFile(blob).getUrl();
+}
+
+/** Receipt photos (and anything else) go to a Drive folder of their own. */
+function saveFile(folderName, name, base64, type) {
+  var it = DriveApp.getFoldersByName(folderName);
+  var folder = it.hasNext() ? it.next() : DriveApp.createFolder(folderName);
+  return folder.createFile(Utilities.newBlob(Utilities.base64Decode(base64), type, name)).getUrl();
 }
 
 function json(o) {

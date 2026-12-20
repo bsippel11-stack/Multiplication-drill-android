@@ -266,8 +266,8 @@ class MainActivity : Activity() {
         row("+ New invoice" to {
             val j = store.create(Job()); show({ jobScreen(j.id) })
         }, "🚗 Start a trip" to { startErrand() })
-        row("⛽ Log gas" to { show({ logScreen(LogKind.GAS, null) }) },
-            "🔧 Car repair" to { show({ logScreen(LogKind.REPAIR, null) }) })
+        row("📷 Scan receipt" to { scanReceipt() },
+            "⛽ Log gas" to { show({ logScreen(LogKind.GAS, null) }) })
         row("💲 Parts & prices" to { show({ partsScreen(null) }) },
             "🧾 Expenses" to { show({ historyScreen() }) })
 
@@ -1104,6 +1104,8 @@ class MainActivity : Activity() {
             }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
         }
         col.addView(dateButton, lp(top = 8))
+        openReceipt = null
+        if (kind == LogKind.RECEIPT && old != null) receiptExtras(old)
         val inputs = kind.fields.associate { f ->
             f.key to field(f.label, if (f.number) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, old?.get(f.key).orEmpty())
@@ -1122,7 +1124,9 @@ class MainActivity : Activity() {
         col.addView(button("Save", filled = true, color = accent) {
             val v = values()
             if (v.values.all { it.isBlank() }) { toast("Nothing typed in"); return@button }
-            val entry = (old ?: LogEntry(kind = kind.name)).copy(date = date, values = v, updated = System.currentTimeMillis())
+            // Keeps what isn't on the form (a receipt's photo, its job, its Drive link).
+            val entry = (old ?: LogEntry(kind = kind.name)).copy(date = date, values = (old?.values ?: emptyMap()) + v,
+                updated = System.currentTimeMillis())
             store.put(entry)
             Sync.schedule(this)
             toast("${kind.title} saved")
@@ -1130,9 +1134,185 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(20) })
         if (old != null) col.addView(button("Delete", filled = false) {
             confirm("Delete this ${kind.title.lowercase()} entry?", "Delete") {
-                store.deleteLog(old.id); Sync.schedule(this); goBack()
+                store.deleteLog(old.id); Sync.schedule(this)
+                if (kind == LogKind.RECEIPT) Receipts.file(this, old.id).delete()
+                goBack()
             }
         }, lp(top = 24))
+    }
+
+
+    // ---- Receipts: photo → job → Claude reads it → Google Drive; searchable ----
+
+    /** Opens the camera; the photo is saved in Pictures › Sippel Receipts. */
+    private fun scanReceipt() {
+        leaving?.invoke()
+        Problems.step("scan receipt")
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "Receipt ${today()} ${System.currentTimeMillis() % 100000}.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Sippel Receipts")
+        }
+        val uri = try {
+            contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("The phone wouldn't make a place for the photo.")
+        } catch (e: Exception) { Problems.show(this, "Couldn't start the camera", "Scan receipt › make the photo file", e); return }
+        // Kept in case Android closes the app while the camera is open.
+        getSharedPreferences("receipt", MODE_PRIVATE).edit().putString("pending", uri.toString()).apply()
+        val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            @Suppress("DEPRECATION") startActivityForResult(i, REQ_CAMERA)
+        } catch (e: ActivityNotFoundException) {
+            runCatching { contentResolver.delete(uri, null, null) }
+            Problems.show(this, "No camera app", "Scan receipt › open the camera", e)
+        }
+    }
+
+    private fun onReceiptPhoto(ok: Boolean) {
+        val prefs = getSharedPreferences("receipt", MODE_PRIVATE)
+        val uri = prefs.getString("pending", null)?.let(Uri::parse) ?: return
+        prefs.edit().remove("pending").apply()
+        if (!ok) { runCatching { contentResolver.delete(uri, null, null) }; return }
+        val entry = LogEntry(kind = LogKind.RECEIPT.name, values = mapOf(Receipts.PHOTO to uri.toString()))
+        io.execute {
+            val r = runCatching { Receipts.keep(this, entry.id, uri) }
+            main.post {
+                r.exceptionOrNull()?.let { Problems.show(this, "Couldn't save the receipt photo", "Scan receipt › shrink and keep the photo", it); return@post }
+                pickJob("Which job is this receipt for?") { job ->
+                    val tagged = tagJob(entry, job)
+                    store.put(tagged)
+                    Sync.schedule(this)
+                    show({ logScreen(LogKind.RECEIPT, tagged.id) })
+                    readReceipt(tagged.id, r.getOrThrow())
+                }
+            }
+        }
+    }
+
+    private fun tagJob(e: LogEntry, job: Job?): LogEntry = e.copy(values = e.values +
+        (Receipts.JOB_ID to (job?.id ?: "")) + ("job" to (job?.let { "${it.invoice.kind} #${it.shownNumber()} ${it.invoice.name.trim()}".trim() } ?: "")),
+        updated = System.currentTimeMillis())
+
+    /** Quotes and invoices, newest first, plus "Not for a job". */
+    private fun pickJob(title: String, then: (Job?) -> Unit) {
+        val jobs = store.jobs().sortedByDescending { maxOf(it.created, it.visitAt) }.take(40)
+        val labels = listOf("Not for a job (shop / truck)") + jobs.map { j ->
+            listOf("${j.invoice.kind} #${j.shownNumber()}", j.invoice.name.trim(), j.invoice.street.trim()).filter { it.isNotBlank() }.joinToString(" · ")
+        }
+        AlertDialog.Builder(this).setTitle(title)
+            .setItems(labels.toTypedArray()) { _, i -> then(if (i == 0) null else jobs[i - 1]) }
+            .setOnCancelListener { then(null) }
+            .show()
+    }
+
+    /** Claude reads the photo and fills in what's still blank (store, total, date, items). */
+    private fun readReceipt(id: String, jpeg: ByteArray? = null) {
+        val key = settings.claudeKey
+        if (key.isBlank()) { toast("Type the store and total. (With a Claude key in Settings, receipts are read for you.)"); return }
+        toast("Claude is reading the receipt…")
+        val model = settings.claudeModel
+        io.execute {
+            val photo = jpeg ?: Receipts.file(this, id).takeIf { it.exists() }?.readBytes()
+            val r = runCatching { ReceiptReader.read(key, model, photo ?: error("The receipt photo is missing.")) }
+            main.post {
+                val e = store.log(id) ?: return@post
+                r.exceptionOrNull()?.let {
+                    Problems.show(this, "Couldn't read the receipt", "Receipt › Claude reading the photo", it, extra = ReceiptReader.lastReport)
+                    return@post
+                }
+                val read = r.getOrThrow()
+                fun keep(k: String, v: String) = if (e[k].isBlank() && v.isNotBlank()) k to v else null
+                val add = listOfNotNull(keep("store", read.store), keep("total", read.total), keep(Receipts.ITEMS, read.items.joinToString("\n"))).toMap()
+                store.put(e.copy(values = e.values + add, date = if (read.date.isNotBlank()) read.date else e.date, updated = System.currentTimeMillis()))
+                Sync.schedule(this)
+                toast("Read: ${read.store.ifBlank { "store?" }} ${read.total.takeIf { it.isNotBlank() }?.let { "$$it" } ?: ""}" +
+                    (if (read.note.isNotBlank()) " (${read.note})" else ""))
+                if (openReceipt == id) current()
+            }
+        }
+    }
+
+    /** The receipt being shown, so a reading that comes back can refresh it. */
+    private var openReceipt: String? = null
+
+    /** All receipts, newest first; search by store, product, dollar amount, job or date. [jobId]: only that job's. */
+    private fun receiptsScreen(jobId: String? = null) {
+        val job = jobId?.let(store::job)
+        page(if (job != null) "Receipts for #${job.shownNumber()}" else "Receipts")
+        col.addView(button("📷 Scan a receipt", filled = true) { scanReceipt() }, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(4) })
+        val search = field("Search: product, store, $ amount, job…", InputType.TYPE_CLASS_TEXT, "")
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(list)
+        val all = store.logs().filter { it.kind == LogKind.RECEIPT.name && (jobId == null || it[Receipts.JOB_ID] == jobId) }
+        val thumbs = HashMap<String, android.graphics.Bitmap?>()
+        fun draw() {
+            list.removeAllViews()
+            val q = search.text.toString().trim()
+            val shown = all.filter { Receipts.matches(it, q) }
+            val total = shown.mapNotNull { Invoice.money(it["total"]) }.fold(java.math.BigDecimal.ZERO, java.math.BigDecimal::add)
+            list.addView(label(if (all.isEmpty()) "No receipts yet." else "${shown.size} receipt${if (shown.size == 1) "" else "s"} · ${Invoice.dollars(total)}", 14f, bold = true), lp(top = 6))
+            for (r in shown.take(150)) {
+                val c = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val card = card()
+                card.addView(c)
+                val img = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }
+                img.setImageBitmap(thumbs.getOrPut(r.id) { Receipts.thumbnail(this, r.id, 160) })
+                c.addView(img, LinearLayout.LayoutParams(dp(56), dp(56)))
+                val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
+                text.addView(label("${r["store"].ifBlank { "Receipt" }} ${r["total"].takeIf { it.isNotBlank() }?.let { "$$it" } ?: ""}", 16f, bold = true))
+                text.addView(label(listOf(r.date, r["job"]).filter { it.isNotBlank() }.joinToString(" · "), 13f))
+                // Show the item that matched the search, so you see why it's here.
+                val words = q.lowercase().split(Regex("\\s+")).filter { it.length > 1 }
+                r[Receipts.ITEMS].lines().firstOrNull { line -> words.isNotEmpty() && words.any { it.removePrefix("$") in line.lowercase() } }
+                    ?.let { text.addView(label("… $it", 13f)) }
+                c.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+                card.setOnClickListener { show({ logScreen(LogKind.RECEIPT, r.id) }) }
+                list.addView(card, lp(top = 6))
+            }
+        }
+        search.addTextChangedListener(watcher { draw() })
+        draw()
+    }
+
+    /** The top of a receipt's page: its photo and what to do with it. */
+    private fun receiptExtras(e: LogEntry) {
+        openReceipt = e.id
+        Receipts.thumbnail(this, e.id, 900)?.let { bmp ->
+            col.addView(android.widget.ImageView(this).apply {
+                setImageBitmap(bmp); adjustViewBounds = true
+                setOnClickListener {
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(e[Receipts.PHOTO]), "image/*")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    }.onFailure { toast("Couldn't open the photo") }
+                }
+            }, LinearLayout.LayoutParams(-1, dp(240)).apply { topMargin = dp(8) })
+        }
+        if (e[Receipts.LINK].isNotEmpty()) col.addView(label("✓ In Google Drive › Sippel Receipts", 13f))
+        else col.addView(label(if (settings.sheetUrl.isBlank()) "Connect the Google Sheet in Settings to keep the photos in Google Drive."
+            else "Goes to Google Drive › Sippel Receipts when there's internet.", 13f))
+        val r = hrow()
+        r.addView(button(if (e[Receipts.JOB_ID].isBlank()) "Tag a job" else "Change job", filled = false) {
+            pickJob("Which job is this receipt for?") { j -> store.log(e.id)?.let { store.put(tagJob(it, j)); Sync.schedule(this); current() } }
+        }, LinearLayout.LayoutParams(0, dp(50), 1f))
+        r.addView(button("Read it again", filled = false) {
+            store.log(e.id)?.let { store.put(it.copy(values = it.values - listOf("store", "total", Receipts.ITEMS))) }
+            readReceipt(e.id)
+        }, LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginStart = dp(6) })
+        val job = e[Receipts.JOB_ID].takeIf { it.isNotBlank() }?.let(store::job)
+        val total = Invoice.money(e["total"])
+        if (job != null && total != null) col.addView(button("Add ${Invoice.dollars(total)} to #${job.shownNumber()}'s expenses", filled = false) {
+            val inv = job.invoice
+            val old = Invoice.money(inv.expenses)
+            val next = when {
+                inv.expenses.isBlank() -> Invoice.plain(total)
+                old != null -> Invoice.plain(old + total)
+                else -> "${inv.expenses.trim()} + ${Invoice.plain(total)}"
+            }
+            store.put(job.copy(invoice = inv.copy(expenses = next), updated = System.currentTimeMillis()))
+            Sync.schedule(this)
+            toast("#${job.shownNumber()} expenses: $$next")
+        }, lp(top = 4))
     }
 
     // ---- Expenses: gas, car repairs, anything else, and trips ----
@@ -1147,6 +1327,10 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
         quick.addView(button("🚗 Trip", filled = false) { startErrand() },
             LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
+        val rec = hrow()
+        rec.addView(button("📷 Scan receipt", filled = false) { scanReceipt() }, LinearLayout.LayoutParams(0, dp(52), 1f))
+        rec.addView(button("🔎 Receipts", filled = false) { show({ receiptsScreen() }) },
+            LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
         val trips = store.trips().filter { it.end > 0 }
         val logs = store.logs()
         val month = today().substring(0, 7)
@@ -1156,9 +1340,10 @@ class MainActivity : Activity() {
         val monthGas = sum(LogKind.GAS, "total")
         val monthRepairs = sum(LogKind.REPAIR, "cost")
         val monthOther = sum(LogKind.OTHER, "cost")
+        val monthReceipts = sum(LogKind.RECEIPT, "total")
         header("This month")
-        col.addView(label("${Invoice.dollars(monthGas + monthRepairs + monthOther)} spent · ${miles(monthMiles)} miles driven", 16f, bold = true))
-        col.addView(label("Gas ${Invoice.dollars(monthGas)} · Car repairs ${Invoice.dollars(monthRepairs)} · Other ${Invoice.dollars(monthOther)}", 14f))
+        col.addView(label("${Invoice.dollars(monthGas + monthRepairs + monthOther + monthReceipts)} spent · ${miles(monthMiles)} miles driven", 16f, bold = true))
+        col.addView(label("Gas ${Invoice.dollars(monthGas)} · Car repairs ${Invoice.dollars(monthRepairs)} · Receipts ${Invoice.dollars(monthReceipts)} · Other ${Invoice.dollars(monthOther)}", 14f))
         header("Everything")
 
         data class Entry(val sortKey: String, val view: () -> View)
@@ -1180,6 +1365,9 @@ class MainActivity : Activity() {
                         addView(label(listOf(l.date, l["gallons"].takeIf { it.isNotBlank() }?.let { "$it gal" },
                             l["station"], l["odometer"].takeIf { it.isNotBlank() }?.let { "odometer $it" })
                             .filterNot { it.isNullOrBlank() }.joinToString(" · "), 13f))
+                    } else if (l.kind == LogKind.RECEIPT.name) {
+                        addView(label("🧾 ${l["store"].ifBlank { "Receipt" }} ${l["total"].takeIf { it.isNotBlank() }?.let { "$$it" } ?: ""}", 16f, bold = true))
+                        addView(label(listOf(l.date, l["job"]).filter { it.isNotBlank() }.joinToString(" · "), 13f))
                     } else if (l.kind == LogKind.OTHER.name) {
                         addView(label("🧾 ${l["what"].ifBlank { "Expense" }} ${l["cost"].takeIf { it.isNotBlank() }?.let { "$$it" } ?: ""}", 16f, bold = true))
                         addView(label(listOf(l.date, l["category"], l["vendor"]).filter { it.isNotBlank() }.joinToString(" · "), 13f))
@@ -1519,6 +1707,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_PRICE && resultCode == RESULT_OK && data != null) { onPriced(data); return }
+        if (requestCode == REQ_CAMERA) { onReceiptPhoto(resultCode == RESULT_OK); return }
         val uri = data?.data ?: return
         if (requestCode == REQ_FILE && resultCode == RESULT_OK) onFilePicked?.invoke(uri)
     }
@@ -1669,6 +1858,7 @@ class MainActivity : Activity() {
         private const val REQ_PERMS = 1
         private const val REQ_FILE = 3
         private const val REQ_PRICE = 4
+        private const val REQ_CAMERA = 5
 
         const val SETUP_STEPS = "One-time setup, easiest on a computer:\n" +
             "1. Go to sheets.new and name the sheet (e.g. Sippel Plumbing).\n" +
@@ -1677,6 +1867,8 @@ class MainActivity : Activity() {
             "3. Deploy › New deployment › type: Web app. Execute as: Me. Who has access: Anyone. Deploy, " +
             "then allow access (Advanced › Go to project).\n" +
             "4. Copy the Web app link, get it to this phone (text or email it to yourself), tap Paste link, then Test it.\n" +
-            "The tabs (Invoices, Trips, Gas, Car repairs, Expenses) are made by themselves."
+            "The tabs (Invoices, Trips, Gas, Car repairs, Expenses, Receipts) are made by themselves.\n" +
+            "Updating the script later (e.g. for receipt photos in Google Drive): paste the new script and Save, then " +
+            "Deploy › Manage deployments › ✏ › Version: New version › Deploy. The link stays the same."
     }
 }

@@ -57,7 +57,7 @@ object Sync {
         // A few at a time, so a slow connection still gets somewhere.
         var sent = 0
         for (batch in pending.chunked(10).ifEmpty { listOf(emptyList()) }) {
-            val body = payload(batch, if (sent == 0) deletes else emptyList()) { pdfFile(c, it) }
+            val body = payload(batch, if (sent == 0) deletes else emptyList(), receipt = { Receipts.file(c, it) }) { pdfFile(c, it) }
             val reply = try {
                 Net.post(settings.sheetUrl, body.toString().toByteArray(), "application/json", 90_000)
             } catch (e: IOException) {
@@ -112,7 +112,8 @@ object Sync {
     }
 
     /** What's sent: one entry per row, as column name → value. */
-    fun payload(records: List<Record>, deletes: List<Pair<String, String>>, pdf: (String) -> File?): JSONObject {
+    fun payload(records: List<Record>, deletes: List<Pair<String, String>>, receipt: (String) -> File? = { null },
+                pdf: (String) -> File?): JSONObject {
         val rows = JSONArray()
         for (r in records) {
             val o = JSONObject().put("id", r.id)
@@ -159,6 +160,14 @@ object Sync {
                     val v = JSONObject().put("Date", r.date)
                     for (f in kind.fields) v.put(f.label.removeSuffix(" $").trim(), if (f.number) number(r[f.key]) else r[f.key].trim())
                     o.put("tab", kind.tab).put("values", v)
+                    if (kind == LogKind.RECEIPT) {
+                        // The photo goes to Google Drive once (Sippel Receipts folder), then it's only linked.
+                        val link = r[Receipts.LINK]
+                        val f = receipt(r.id)
+                        if (link.isNotEmpty()) v.put("Photo", link)
+                        else if (f != null && f.exists()) o.put("imageName", "Receipt ${r.date} ${r["store"]} ${r.id.take(6)}.jpg".replace(Regex("\\s+"), " "))
+                            .put("image", encode(f.readBytes()))
+                    }
                 }
             }
             rows.put(o)

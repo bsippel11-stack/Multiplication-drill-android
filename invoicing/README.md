@@ -87,3 +87,9 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 - Find a new part: Claude looks at Home Depot and Ferguson first, then Menards, Lowe's, Ace and other nearby stores (Crystal Lake area), then online (SupplyHouse, the maker, Amazon...). Up to 12 searches.
 - "Best price" / compare / list asks get several options, cheapest first: each has **Use this** (reads today's price), **Copy link** and **Browser** (to order it where you're signed in). A single Home Depot or Ferguson find opens straight away as before.
 - The product page has a **Copy link** button too.
+
+## v2.30: scan receipts
+- **📷 Scan receipt** (home and Expenses): the camera opens; the photo is kept in Pictures › Sippel Receipts. Then pick the quote/invoice it's for (or "Not for a job").
+- With a Claude key, Claude (Haiku, a fraction of a cent) reads the store, date, total and every item (`ReceiptReader.kt`). Without one, type them in.
+- Synced to the Google Sheet's **Receipts** tab, and the photo to Google Drive › **Sippel Receipts** (linked in the Photo column). Needs the updated sheet script (Settings › Copy the sheet script, then Deploy › Manage deployments › New version).
+- **🔎 Receipts**: search by product ("sharkbite"), dollar amount ("45.99" or "45"), store, job or date; shows the matching item. A receipt's page: photo (tap for full size), change job, read again, and "Add $X to #job's expenses".
