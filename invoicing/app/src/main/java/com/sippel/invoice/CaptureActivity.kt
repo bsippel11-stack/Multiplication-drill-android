@@ -71,10 +71,16 @@ class CaptureActivity : Activity() {
         val store = Store.get(this)
         // Tapping the same address again the same day reuses the job instead of making another.
         val recent = store.jobs().firstOrNull {
-            lead.hasAddress() && it.invoice.street.equals(lead.street, true) &&
+            lead.hasAddress() && TextParse.sameStreet(it.invoice.street, lead.street) &&
                 System.currentTimeMillis() - it.created < 12 * 3600_000L
         }
-        val job = recent ?: Job(invoice = Invoice(
+        // Tapped again: keep the job, but fill in anything it was missing.
+        val job = recent?.let { j ->
+            val i = j.invoice
+            val filled = i.copy(name = i.name.ifBlank { lead.name }, phone = i.phone.ifBlank { lead.phone },
+                city = i.city.ifBlank { lead.city }, state = i.state.ifBlank { lead.state }, zip = i.zip.ifBlank { lead.zip })
+            if (filled != i) j.copy(invoice = filled, updated = System.currentTimeMillis()).also(store::put) else j
+        } ?: Job(invoice = Invoice(
             name = lead.name, phone = lead.phone, street = lead.street,
             city = lead.city, state = lead.state, zip = lead.zip,
         )).also(store::put)
@@ -116,49 +122,166 @@ class CaptureActivity : Activity() {
             }
         }
 
+        /** What the last address tap found, shown in Settings to help sort out problems. */
+        fun lastReport(c: Context): String = c.getSharedPreferences("capture", MODE_PRIVATE).getString("report", "") ?: ""
+
+        /** Where a text came from: who sent it and what it said. */
+        private class Found(val where: String, val number: String, val name: String, val body: String)
+
         /**
          * Works out name, phone and address. For a tapped address, finds the text it came from
-         * to get the sender's number and name (from contacts, or from how they signed the text).
+         * (texts, picture/long texts, then text notifications) for the sender's number and name,
+         * and looks up a missing city, state and zip online.
          */
         fun capture(c: Context, text: String, fromMap: Boolean): Lead {
+            val log = mutableListOf("Got: \"${text.take(200)}\"")
             val fromText = TextParse.parse(text)
             var lead = if (fromText.hasAddress()) fromText else fromText.copy(street = if (fromMap) text else "")
-            val sms = findText(c, lead.street.ifBlank { text }, if (fromMap) null else text)
-            if (sms != null) {
-                val (sender, body) = sms
-                val inBody = TextParse.parse(body)
-                val contact = contactName(c, sender)
+            log += "Address read as: ${lead.address().ifBlank { "(none)" }}"
+
+            val found = findSms(c, lead.street, text, fromMap, log)
+                ?: findMms(c, lead.street, text, fromMap, log)
+                ?: findNotification(c, lead.street, text, fromMap, log)
+            if (found != null) {
+                log += "Matched a text (${found.where}) from ${found.name.ifBlank { found.number }}"
+                val inBody = TextParse.parse(found.body)
+                val same = inBody.hasAddress() && TextParse.sameStreet(inBody.street, lead.street)
+                val number = found.number.takeIf { n -> n.count { it.isDigit() } >= 10 }?.let(TextParse::formatPhone)
+                val contact = number?.let { contactName(c, it) }
+                val senderName = found.name.takeIf { n -> n.isNotBlank() && n.count { it.isDigit() } < 7 }
                 lead = lead.copy(
-                    name = contact ?: lead.name.ifBlank { inBody.name },
-                    phone = TextParse.formatPhone(sender).takeIf { sender.any { it.isDigit() } } ?: lead.phone.ifBlank { inBody.phone },
-                    city = lead.city.ifBlank { inBody.city.takeIf { inBody.street.equals(lead.street, true) }.orEmpty() },
-                    state = lead.state.ifBlank { inBody.state.takeIf { inBody.street.equals(lead.street, true) }.orEmpty() },
-                    zip = lead.zip.ifBlank { inBody.zip.takeIf { inBody.street.equals(lead.street, true) }.orEmpty() },
+                    name = lead.name.ifBlank { contact ?: senderName ?: inBody.name },
+                    phone = lead.phone.ifBlank { number ?: inBody.phone },
+                    city = lead.city.ifBlank { if (same) inBody.city else "" },
+                    state = lead.state.ifBlank { if (same) inBody.state else "" },
+                    zip = lead.zip.ifBlank { if (same) inBody.zip else "" },
                 )
+            } else log += "No matching text found."
+
+            if (lead.hasAddress() && (lead.city.isBlank() || lead.zip.isBlank())) {
+                val filled = lookUpCity(c, lead, log)
+                if (filled != null) lead = filled
             }
+            log += "Job: ${lead.name.ifBlank { "(no name)" }} · ${lead.phone.ifBlank { "(no phone)" }} · ${lead.address()}"
+            c.getSharedPreferences("capture", MODE_PRIVATE).edit()
+                .putString("report", "${dateOf(System.currentTimeMillis())} ${timeOf(System.currentTimeMillis())}\n" + log.joinToString("\n"))
+                .apply()
             return lead
         }
 
-        /** The newest received text containing this address (or this exact text): (sender, body). */
-        private fun findText(c: Context, street: String, exact: String?): Pair<String, String>? {
-            if (c.checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return null
-            val key = TextParse.searchKey(TextParse.address(street)?.street ?: street)
-            val snippet = exact?.take(60)?.trim()
-            if (key == null && snippet.isNullOrEmpty()) return null
+        private fun matches(body: String, street: String, raw: String, fromMap: Boolean): Boolean =
+            if (fromMap || TextParse.searchKey(street) != null) TextParse.mentions(body, street)
+            else body.contains(raw.take(60).trim())
+
+        private fun findSms(c: Context, street: String, raw: String, fromMap: Boolean, log: MutableList<String>): Found? {
+            if (c.checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+                log += "Texts: not allowed (permission off)"; return null
+            }
             return runCatching {
                 c.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI,
                     arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY), null, null, Telephony.Sms.DEFAULT_SORT_ORDER,
                 )?.use { cur ->
                     var n = 0
-                    while (cur.moveToNext() && n++ < 500) {
+                    var hit: Found? = null
+                    while (hit == null && cur.moveToNext() && n < 500) {
+                        n++
                         val body = cur.getString(1) ?: continue
-                        val hit = if (snippet != null) body.contains(snippet) else
-                            Regex("\\b${Regex.escape(key!!.first)}\\s+(?:\\S+\\s+){0,2}${Regex.escape(key.second)}", RegexOption.IGNORE_CASE)
-                                .containsMatchIn(body)
-                        if (hit) return@use (cur.getString(0) ?: "") to body
+                        if (matches(body, street, raw, fromMap)) hit = Found("text", cur.getString(0) ?: "", "", body)
                     }
-                    null
+                    log += "Texts: looked at $n"
+                    hit
                 }
+            }.onFailure { log += "Texts: couldn't read (${it.message})" }.getOrNull()
+        }
+
+        /** Long texts, group texts and texts with pictures are stored as MMS. */
+        private fun findMms(c: Context, street: String, raw: String, fromMap: Boolean, log: MutableList<String>): Found? {
+            if (c.checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return null
+            return runCatching {
+                val cr = c.contentResolver
+                var n = 0
+                var hit: Found? = null
+                cr.query(Uri.parse("content://mms"), arrayOf("_id"), "msg_box=1", null, "date DESC")?.use { cur ->
+                    while (hit == null && cur.moveToNext() && n < 200) {
+                        n++
+                        val id = cur.getLong(0)
+                        val body = cr.query(Uri.parse("content://mms/part"), arrayOf("text"), "mid=? AND ct='text/plain'",
+                            arrayOf(id.toString()), null)?.use { p ->
+                            buildString { while (p.moveToNext()) append(p.getString(0) ?: "").append('\n') }
+                        }.orEmpty()
+                        if (body.isNotBlank() && matches(body, street, raw, fromMap)) {
+                            val from = cr.query(Uri.parse("content://mms/$id/addr"), arrayOf("address"), "type=137", null, null)
+                                ?.use { a -> if (a.moveToFirst()) a.getString(0) else null }.orEmpty()
+                            hit = Found("picture/long text", from, "", body)
+                        }
+                    }
+                }
+                log += "Picture/long texts: looked at $n"
+                hit
+            }.onFailure { log += "Picture/long texts: couldn't read (${it.message})" }.getOrNull()
+        }
+
+        /** Chat (RCS) texts are only readable from their notifications. */
+        private fun findNotification(c: Context, street: String, raw: String, fromMap: Boolean, log: MutableList<String>): Found? {
+            val all = MessageLog.get(c).all()
+            log += "Text notifications: ${if (MessageLog.enabled(c)) "on" else "OFF (turn on in Settings)"}, ${all.size} saved"
+            val m = all.firstOrNull { matches(it.text, street, raw, fromMap) } ?: return null
+            var number = ""
+            if (m.uri.startsWith("tel:")) number = Uri.decode(m.uri.removePrefix("tel:"))
+            else if (m.uri.startsWith("content:")) number = contactNumber(c, Uri.parse(m.uri)).orEmpty()
+            if (number.isEmpty() && m.sender.count { it.isDigit() } >= 10) number = m.sender
+            if (number.isEmpty()) number = contactNumberByName(c, m.sender).orEmpty()
+            return Found("notification", number, m.sender, m.text)
+        }
+
+        /** City, state and zip for a street, from Geoapify (needs internet), nearest to where you are. */
+        private fun lookUpCity(c: Context, lead: Lead, log: MutableList<String>): Lead? {
+            val here = runCatching {
+                if (c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) null
+                else c.getSystemService(android.location.LocationManager::class.java).let { lm ->
+                    listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER)
+                        .mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+                }
+            }.getOrNull()
+            val s = Settings(c)
+            return runCatching {
+                val a = Geo.parseAddress(Net.get(Geo.searchUrl(lead.address(), here?.latitude ?: s.homeLat,
+                    here?.longitude ?: s.homeLon), 8000).text()) ?: return@runCatching null
+                if (a.street.isNotBlank() && !TextParse.sameStreet(a.street, lead.street)) {
+                    log += "City lookup: best match was ${a.street}, ${a.city}: not the same street"; return@runCatching null
+                }
+                log += "City lookup: ${a.city}, ${a.state} ${a.zip}"
+                lead.copy(city = lead.city.ifBlank { a.city }, state = lead.state.ifBlank { a.state }, zip = lead.zip.ifBlank { a.zip })
+            }.onFailure { log += "City lookup: no internet or failed (${it.message})" }.getOrNull()
+        }
+
+        /** Fills in a job's missing city, state and zip (when there was no internet at the time). */
+        fun fillCity(c: Context, inv: Invoice): Invoice? {
+            if (inv.street.isBlank() || (inv.city.isNotBlank() && inv.zip.isNotBlank())) return null
+            val lead = lookUpCity(c, Lead(street = inv.street, city = inv.city, state = inv.state, zip = inv.zip), mutableListOf())
+                ?: return null
+            return inv.copy(city = lead.city, state = lead.state, zip = lead.zip)
+        }
+
+        private fun contactNumber(c: Context, contact: Uri): String? {
+            if (c.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+            return runCatching {
+                val id = c.contentResolver.query(contact, arrayOf(ContactsContract.Contacts._ID), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getLong(0) else null } ?: return null
+                c.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID}=?", arrayOf(id.toString()), null,
+                )?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull()
+        }
+
+        private fun contactNumberByName(c: Context, name: String): String? {
+            if (name.isBlank() || c.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+            return runCatching {
+                c.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME}=?", arrayOf(name), null,
+                )?.use { if (it.moveToFirst()) it.getString(0) else null }
             }.getOrNull()
         }
 

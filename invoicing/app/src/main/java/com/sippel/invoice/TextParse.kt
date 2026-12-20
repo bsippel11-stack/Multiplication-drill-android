@@ -111,6 +111,20 @@ object TextParse {
         return null
     }
 
+    /** True if two streets are the same place ("431 Mahogany Dr." and "431 mahogany drive"). */
+    fun sameStreet(a: String, b: String): Boolean {
+        val ka = searchKey(a) ?: return false
+        val kb = searchKey(b) ?: return false
+        return ka.first.equals(kb.first, true) && ka.second.equals(kb.second, true)
+    }
+
+    /** Does this text mention this street? */
+    fun mentions(text: String, street: String): Boolean {
+        val k = searchKey(street) ?: return false
+        return Regex("\\b${Regex.escape(k.first)}\\s+(?:\\S+\\s+){0,2}${Regex.escape(k.second)}", RegexOption.IGNORE_CASE)
+            .containsMatchIn(text)
+    }
+
     /** Words to look for in a text to find the one this address came from. */
     fun searchKey(street: String): Pair<String, String>? {
         val parts = street.trim().split(Regex("\\s+"))

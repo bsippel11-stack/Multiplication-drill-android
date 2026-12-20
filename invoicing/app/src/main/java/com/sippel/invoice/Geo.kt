@@ -11,6 +11,11 @@ object Geo {
     fun reverseUrl(lat: Double, lon: Double, base: String = "https://api.geoapify.com") =
         "$base/v1/geocode/reverse?lat=$lat&lon=$lon&format=json&apiKey=$KEY"
 
+    /** Looks up a typed street (US), preferring matches near [lat], [lon]. */
+    fun searchUrl(text: String, lat: Double, lon: Double, base: String = "https://api.geoapify.com") =
+        "$base/v1/geocode/search?text=" + java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20") +
+            "&filter=countrycode:us&bias=proximity:$lon,$lat&limit=1&format=json&apiKey=$KEY"
+
     fun parseAddress(json: String): Address? {
         val r = JSONObject(json).optJSONArray("results")?.optJSONObject(0) ?: return null
         val street = listOf(r.optString("housenumber"), r.optString("street"))

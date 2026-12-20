@@ -97,6 +97,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        refreshPerms?.invoke()
         if (leaving == null) current()
     }
 
@@ -122,6 +123,7 @@ class MainActivity : Activity() {
     // ---- Navigation ----
 
     private fun show(screen: () -> Unit, root: Boolean = false) {
+        refreshPerms = null
         leaving?.invoke()
         leaving = null
         stopTicker()
@@ -132,6 +134,7 @@ class MainActivity : Activity() {
     }
 
     private fun goBack() {
+        refreshPerms = null
         leaving?.invoke()
         leaving = null
         stopTicker()
@@ -195,6 +198,12 @@ class MainActivity : Activity() {
         drawTrip()
         startTicker { drawTrip() }
 
+        if (!MessageLog.enabled(this)) {
+            col.addView(label("💬 Turn on text notifications so a tapped address gets the customer's name and number · tap here", 14f).apply {
+                setTextColor(brand)
+                setOnClickListener { show({ settingsScreen() }) }
+            }, lp(top = 6))
+        }
         val sync = label("", 14f).apply { setPadding(dp(4), dp(10), dp(4), dp(6)) }
         col.addView(sync)
         fun drawSync() {
@@ -324,6 +333,16 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
         col.addView(locStatus)
+        if (inv.street.isNotBlank() && (inv.city.isBlank() || inv.zip.isBlank())) {
+            io.execute {
+                val filled = CaptureActivity.fillCity(this, inv) ?: return@execute
+                main.post {
+                    if (city.text.isBlank()) city.setText(filled.city)
+                    if (state.text.isBlank()) state.setText(filled.state)
+                    if (zip.text.isBlank()) zip.setText(filled.zip)
+                }
+            }
+        }
 
         header("Work")
         val lines = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -709,6 +728,47 @@ class MainActivity : Activity() {
             toast("Script copied")
         }, lp(top = 6))
 
+        header("Knowing who texted an address")
+        val perms = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(perms)
+        fun drawPerms() {
+            perms.removeAllViews()
+            fun ok(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+            fun rowFor(title: String, on: Boolean, fix: () -> Unit) {
+                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                r.addView(label((if (on) "✓ " else "✗ ") + title, 15f), LinearLayout.LayoutParams(0, -2, 1f))
+                if (!on) r.addView(button("Turn on", filled = true) { fix() }, LinearLayout.LayoutParams(-2, dp(44)))
+                perms.addView(r, lp(top = 4))
+            }
+            rowFor("Text notifications (needed for chat texts)", MessageLog.enabled(this)) {
+                val i = if (Build.VERSION.SDK_INT >= 30) Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                        android.content.ComponentName(this, MessageWatcher::class.java).flattenToString())
+                else Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                runCatching { startActivity(i) }.onFailure { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            }
+            rowFor("Read texts", ok(Manifest.permission.READ_SMS)) { askOrOpen(Manifest.permission.READ_SMS) { drawPerms() } }
+            rowFor("Contacts (for names)", ok(Manifest.permission.READ_CONTACTS)) { askOrOpen(Manifest.permission.READ_CONTACTS) { drawPerms() } }
+            rowFor("Location (for miles)", ok(Manifest.permission.ACCESS_FINE_LOCATION)) { askOrOpen(Manifest.permission.ACCESS_FINE_LOCATION) { drawPerms() } }
+        }
+        drawPerms()
+        refreshPerms = { drawPerms() }
+        col.addView(label("If Android says \"Restricted setting\" (it does for apps not from the Play Store): open " +
+            "Settings › Apps › Sippel Plumbing, tap ⋮ at the top right, choose \"Allow restricted settings\", then come back and tap Turn on again.", 13f), lp(top = 4))
+        col.addView(button("Open this app's Android settings", filled = false) {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }, lp(top = 4))
+        col.addView(label("Text notifications only start working for texts that arrive after you turn it on.", 13f))
+        val report = CaptureActivity.lastReport(this)
+        if (report.isNotBlank()) {
+            col.addView(label("Last address tap:", 14f, bold = true), lp(top = 8))
+            col.addView(label(report, 13f).apply { setTextIsSelectable(true) })
+            col.addView(button("Copy this report", filled = false) {
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Report", report))
+                toast("Copied. You can paste it to Claude.")
+            }, lp(top = 4))
+        }
+
         header("Home (trips end when you get here)")
         val home = label("${"%.5f".format(settings.homeLat)}, ${"%.5f".format(settings.homeLon)}" +
             if (settings.homeLat == Settings.HOME_LAT) " (890 Broadway Ave)" else "", 14f)
@@ -737,6 +797,18 @@ class MainActivity : Activity() {
     }
 
     private var pendingHome: ((Location) -> Unit)? = null
+    private var refreshPerms: (() -> Unit)? = null
+
+    /** Asks for a permission; if Android won't ask any more, opens the app's settings page. */
+    private fun askOrOpen(permission: String, then: () -> Unit) {
+        if (!shouldShowRequestPermissionRationale(permission) && getSharedPreferences("asked", MODE_PRIVATE).getBoolean(permission, false)) {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            return
+        }
+        getSharedPreferences("asked", MODE_PRIVATE).edit().putBoolean(permission, true).apply()
+        afterPermissions = then
+        requestPermissions(arrayOf(permission), REQ_PERMS)
+    }
 
     // ---- Location ----
 
