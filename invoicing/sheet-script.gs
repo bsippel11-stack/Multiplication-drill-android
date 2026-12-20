@@ -1,5 +1,6 @@
 function doGet(e) {
   if (e && e.parameter && e.parameter.action === 'customers') return oldCustomers(e.parameter.source);
+  if (e && e.parameter && e.parameter.action === 'mail') return shippingMail(e.parameter);
   return json({ ok: true, sheet: SpreadsheetApp.getActive().getName() });
 }
 
@@ -139,6 +140,39 @@ function saveFile(folderName, name, base64, type) {
   var it = DriveApp.getFoldersByName(folderName);
   var folder = it.hasNext() ? it.next() : DriveApp.createFolder(folderName);
   return folder.createFile(Utilities.newBlob(Utilities.base64Decode(base64), type, name)).getUrl();
+}
+
+/**
+ * Shipping and delivery emails from the last few days, for the app's "parts on order".
+ * Only emails that look like order/shipping news are read, and only by the phone that set
+ * the key first (the app sends its own random key; the first one seen is kept).
+ */
+function shippingMail(p) {
+  var props = PropertiesService.getScriptProperties();
+  var saved = props.getProperty('mailKey');
+  if (!p.key || p.key.length < 16) return json({ ok: false, error: 'No key' });
+  if (!saved) props.setProperty('mailKey', p.key);
+  else if (saved !== p.key) return json({ ok: false, error: 'This sheet already reads mail for another phone. Clear mailKey in the script\'s Project Settings to reset.' });
+  var days = Math.min(Math.max(parseInt(p.days, 10) || 14, 1), 30);
+  var q = 'newer_than:' + days + 'd -in:chats -in:spam -in:trash ' +
+    '{subject:shipped subject:shipping subject:delivered subject:delivery subject:"out for delivery" ' +
+    'subject:delayed subject:delay subject:"on its way" subject:"on the way" subject:arriving subject:shipment ' +
+    'subject:tracking subject:"order update" subject:"has shipped"}';
+  var out = [];
+  GmailApp.search(q, 0, 40).forEach(function (t) {
+    t.getMessages().forEach(function (m) {
+      if (out.length >= 60) return;
+      if (m.getDate().getTime() < Date.now() - days * 86400000) return;
+      out.push({
+        id: m.getId(),
+        date: Utilities.formatDate(m.getDate(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'),
+        from: m.getFrom(),
+        subject: m.getSubject(),
+        body: m.getPlainBody().replace(/\s+/g, ' ').substring(0, 2500)
+      });
+    });
+  });
+  return json({ ok: true, mail: out });
 }
 
 function json(o) {

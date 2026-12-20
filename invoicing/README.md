@@ -93,3 +93,13 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 - With a Claude key, Claude (Haiku, a fraction of a cent) reads the store, date, total and every item (`ReceiptReader.kt`). Without one, type them in.
 - Synced to the Google Sheet's **Receipts** tab, and the photo to Google Drive › **Sippel Receipts** (linked in the Photo column). Needs the updated sheet script (Settings › Copy the sheet script, then Deploy › Manage deployments › New version).
 - **🔎 Receipts**: search by product ("sharkbite"), dollar amount ("45.99" or "45"), store, job or date; shows the matching item. A receipt's page: photo (tap for full size), change job, read again, and "Add $X to #job's expenses".
+
+## v2.31: parts on order, delivery emails, offering times, undo delete
+- When Claude finds a product that ships, its estimated delivery date comes along ("📦 Has to ship: arrives by …" on the price screen, with Change). It's saved on the quote/job as a **part on order** (`Order` in Model.kt).
+- Scheduling a visit can't pick a day before the last part arrives. The job screen has **📦 Parts on order**: date, ✓ Here, link, ✕, add one by hand, and a warning if the visit is before the parts.
+- **📬 Delivery emails**: every 4 hours (and with "Check email" on the job), the sheet script searches Gmail for shipping/delivery emails from the last 14 days. Claude (Haiku) matches them to open orders and updates status and dates (`Deliveries.kt`). Only emails with shipping words in the subject are read. Only the first phone to ask is allowed (a random key the script keeps).
+  - Arrived early → notification and prompt: text the customer to offer an earlier visit.
+  - Delayed → prompt with the reason and new date: text the customer about the delay with new times (no earlier than the new date).
+- **🕒 Text the customer a few times to pick**: pick several days/times (that day's bookings shown), then one text lists them numbered. Schedule visit then offers "Which time did they pick?"
+- **↩ Undo / Recently deleted** (home): deleted jobs, expenses, receipts and trips stay for a week. Tick which to bring back. Their Google Sheet rows aren't taken out until an hour after deleting.
+- Needs the updated sheet script (paste, Save, Deploy › Manage deployments › New version, allow Gmail access).

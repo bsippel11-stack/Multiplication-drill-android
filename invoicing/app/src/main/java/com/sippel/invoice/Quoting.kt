@@ -10,7 +10,9 @@ import java.math.BigDecimal
  * Saved on the phone, so they survive the app being closed in between.
  */
 object Quoting {
-    data class Line(val description: String, val amount: String, val cost: String, val detail: String = "")
+    data class Line(val description: String, val amount: String, val cost: String, val detail: String = "",
+                    /** Set when it has to be shipped. */
+                    val order: Order? = null)
 
     private const val PREFS = "quoting"
 
@@ -18,19 +20,24 @@ object Quoting {
         val a = runCatching { JSONArray(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lines", "[]")) }
             .getOrDefault(JSONArray())
         return (0 until a.length()).map { a.getJSONObject(it) }.map {
-            Line(it.optString("d"), it.optString("a"), it.optString("c"), it.optString("n"))
+            Line(it.optString("d"), it.optString("a"), it.optString("c"), it.optString("n"), it.optJSONObject("o")?.let(Order::fromJson))
         }
     }
 
     private fun write(c: Context, lines: List<Line>) {
         val a = JSONArray()
-        lines.forEach { a.put(JSONObject().put("d", it.description).put("a", it.amount).put("c", it.cost).put("n", it.detail)) }
+        lines.forEach {
+            a.put(JSONObject().put("d", it.description).put("a", it.amount).put("c", it.cost).put("n", it.detail)
+                .apply { it.order?.let { o -> put("o", o.toJson()) } })
+        }
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lines", a.toString()).apply()
     }
 
     fun add(c: Context, line: Line) = write(c, lines(c) + line)
     fun drop(c: Context, index: Int) = write(c, lines(c).filterIndexed { i, _ -> i != index })
     fun clear(c: Context) = write(c, emptyList())
+
+    fun orders(lines: List<Line>): List<Order> = lines.mapNotNull { it.order }
 
     fun total(lines: List<Line>): BigDecimal = lines.fold(BigDecimal.ZERO) { s, l -> s + (Invoice.money(l.amount) ?: BigDecimal.ZERO) }
 

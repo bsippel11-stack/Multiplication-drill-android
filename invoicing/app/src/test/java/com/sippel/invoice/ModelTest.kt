@@ -85,9 +85,11 @@ class ModelTest {
         assertTrue(s.pending().isEmpty())
         assertEquals("https://drive/x", Store.at(f).job(job.id)!!.driveLink)
 
-        s.deleteTrip(trip.id)
+        s.deleteTrip(trip.id, now = 1_000_000)
         assertEquals("1.0", s.job(job.id)!!.invoice.mileage)
-        assertEquals(listOf("Trips" to trip.id), Store.at(f).deleted())
+        // Held for an hour, so Undo can bring it back as it was.
+        assertTrue(Store.at(f).deleted(now = 1_000_000 + 30 * 60_000L).isEmpty())
+        assertEquals(listOf("Trips" to trip.id), Store.at(f).deleted(now = 1_000_000 + 61 * 60_000L))
         f.delete()
     }
 

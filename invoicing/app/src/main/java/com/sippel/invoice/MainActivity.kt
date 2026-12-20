@@ -101,6 +101,7 @@ class MainActivity : Activity() {
             WindowInsets.CONSUMED
         }
         Sync.schedule(this)
+        Deliveries.schedule(this)
         // Map positions of past jobs, for suggesting the customer nearby.
         io.execute { runCatching { CaptureActivity.locatePastJobs(this) } }
         val job = intent.getStringExtra(EXTRA_JOB)
@@ -129,6 +130,7 @@ class MainActivity : Activity() {
         super.onResume()
         refreshPerms?.invoke()
         if (leaving == null) current()
+        main.post { showDeliveryNews() }
     }
 
     override fun onPause() {
@@ -232,6 +234,13 @@ class MainActivity : Activity() {
         }
         val sync = label("", 14f).apply { setPadding(dp(4), dp(10), dp(4), dp(6)) }
         col.addView(sync)
+        val trash = store.trash()
+        if (trash.isNotEmpty()) {
+            val recent = trash.count { System.currentTimeMillis() - it.at < Trashed.HOLD_MS }
+            col.addView(button("↩ Undo · Recently deleted (${trash.size}${if (recent > 0) ", $recent in the last hour" else ""})", filled = false) {
+                show({ trashScreen() })
+            }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(4) })
+        }
         fun drawSync() {
             val n = store.pending().size + store.deleted().size
             sync.text = when {
@@ -367,6 +376,9 @@ class MainActivity : Activity() {
         // Just the calendar invite, no quote yet (scheduled, but don't know the work yet).
         col.addView(button("📨 Send visit invite (no quote)", filled = false) { sendInviteOnly(id) },
             LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(6) })
+        col.addView(button("🕒 Text the customer a few times to pick", filled = false) { offerTimes(id) },
+            LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(6) })
+        partsOnOrder(id, job)
 
         header("Customer")
         val name = field("Name", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_PERSON_NAME, inv.name)
@@ -613,8 +625,7 @@ class MainActivity : Activity() {
                     else if (j.visitAt > 0) toast("Calendar access is off, so remove the visit from the calendar yourself.")
                 }
                 store.deleteJob(id)
-                Sync.pdfFile(this, id).delete()
-                Sync.schedule(this)
+                deletedNote()
                 goBack()
             }
         }, lp(top = 32))
@@ -638,7 +649,7 @@ class MainActivity : Activity() {
         if (lines.isEmpty()) return
         val inv = Quoting.invoice(lines)
         Quoting.clear(this)
-        startQuote(inv)
+        startQuote(inv, Quoting.orders(lines))
     }
 
     /**
@@ -733,9 +744,13 @@ class MainActivity : Activity() {
         val detail = data.getStringExtra(PriceActivity.RESULT_DETAIL).orEmpty()
         val id = priceJob
         val more = data.getBooleanExtra(PriceActivity.RESULT_MORE, false)
+        val order = data.getStringExtra(PriceActivity.RESULT_ARRIVES)?.takeIf { it.isNotBlank() }?.let {
+            Order(product = desc, store = data.getStringExtra(PriceActivity.RESULT_STORE).orEmpty(),
+                url = data.getStringExtra(PriceActivity.RESULT_URL).orEmpty(), expected = it)
+        }
         // Priced parts only ever make a quote. Each priced product waits in the list until "Quote now".
         if (id == null) {
-            Quoting.add(this, Quoting.Line(desc, amount, cost, detail.takeIf { !it.equals(desc, true) }.orEmpty()))
+            Quoting.add(this, Quoting.Line(desc, amount, cost, detail.takeIf { !it.equals(desc, true) }.orEmpty(), order))
             if (more) {
                 current() // the parts screen again, now listing what's on the quote
                 toast("Added $desc: $$amount. Pick the next one.")
@@ -760,7 +775,7 @@ class MainActivity : Activity() {
             if (blank >= 0) items[blank] = Item(desc, amount) else items += Item(desc, amount)
             inv.copy(items = items, kind = Invoice.KINDS[0])
         }
-        store.put(job.copy(invoice = next, updated = System.currentTimeMillis()))
+        store.put(job.copy(invoice = next, orders = job.orders + listOfNotNull(order), updated = System.currentTimeMillis()))
         if (job.pdfAt > 0) Sync.schedule(this)
         leaving = null
         if (more) current() else goBack()
@@ -773,11 +788,11 @@ class MainActivity : Activity() {
      * A quote from a price check: pick the customer (or a new one), then when you're going out;
      * it's put in Upcoming jobs and your calendar.
      */
-    private fun startQuote(draft: Invoice) {
+    private fun startQuote(draft: Invoice, orders: List<Order> = emptyList()) {
         fun make(who: Invoice?) {
             val inv = if (who == null) draft else draft.copy(name = who.name, phone = who.phone, street = who.street,
                 city = who.city, state = who.state, zip = who.zip)
-            val j = store.create(Job(invoice = inv))
+            val j = store.create(Job(invoice = inv, orders = orders))
             show({ jobScreen(j.id) })
             scheduleVisit(j.id)
         }
@@ -792,6 +807,14 @@ class MainActivity : Activity() {
             if (job.visitAt > 0) timeInMillis = job.visitAt
             else { add(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 9); set(Calendar.MINUTE, 0) }
         }
+        // No earlier than the day the last part on order arrives.
+        val partsBy = job.partsBy()
+        val partsDay = runCatching { java.time.LocalDate.parse(partsBy).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }.getOrNull()
+        if (partsDay != null && cal.timeInMillis < partsDay) {
+            val h = if (job.visitAt > 0) cal.get(Calendar.HOUR_OF_DAY) else 9
+            val mi = if (job.visitAt > 0) cal.get(Calendar.MINUTE) else 0
+            cal.timeInMillis = partsDay; cal.set(Calendar.HOUR_OF_DAY, h); cal.set(Calendar.MINUTE, mi)
+        }
         // Calendar access first, so the day's bookings can be shown.
         if (!JobCalendar.allowed(this) && !getSharedPreferences("asked", MODE_PRIVATE).getBoolean("calendar", false)) {
             getSharedPreferences("asked", MODE_PRIVATE).edit().putBoolean("calendar", true).apply()
@@ -805,6 +828,7 @@ class MainActivity : Activity() {
 
         fun save(at: Long) {
             store.job(id)?.let { store.put(it.copy(visitAt = at, updated = System.currentTimeMillis())) }
+            setOffered(id, emptyList())
             if (store.job(id)?.pdfAt ?: 0 > 0) Sync.schedule(this)
             syncCalendar(id, ask = true)
             leaving?.invoke(); leaving = null; current()
@@ -833,8 +857,19 @@ class MainActivity : Activity() {
                 else "What time? Booked that day:\n" + dayBusy.joinToString("\n") { busyText(it) })
             }.show()
         }
-        DatePickerDialog(this, { _, y, m, d -> pickTime(y, m, d) },
-            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).apply { setTitle("Visit day") }.show()
+        fun pickDate() = DatePickerDialog(this, { _, y, m, d -> pickTime(y, m, d) },
+            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).apply {
+            datePicker.minDate = maxOf(partsDay ?: 0L, System.currentTimeMillis() - 1000)
+            setTitle(if (partsDay != null) "Visit day (parts arrive ${Deliveries.niceDay(partsBy)})" else "Visit day")
+        }.show()
+        // Times texted to the customer: they usually pick one of those.
+        val offered = offered(id).filter { it > System.currentTimeMillis() }.sorted()
+        if (offered.isEmpty()) { pickDate(); return }
+        val f = SimpleDateFormat("EEE MMM d 'at' h:mm a", Locale.US)
+        AlertDialog.Builder(this).setTitle("Which time did they pick?")
+            .setItems((offered.mapIndexed { i, t -> "${i + 1}. ${f.format(Date(t))}" } + "Another day and time").toTypedArray()) { _, i ->
+                if (i < offered.size) save(offered[i]) else pickDate()
+            }.show()
     }
 
     /**
@@ -1043,6 +1078,277 @@ class MainActivity : Activity() {
         startActivity(Intent.createChooser(intent, "Send the invite"))
     }
 
+    // ---- Parts on order, delivery news, offering times ----
+
+    private fun setOrder(id: String, orderId: String, change: (Order) -> Order?) {
+        leaving?.invoke(); leaving = null
+        store.job(id)?.let { j ->
+            store.put(j.copy(orders = j.orders.mapNotNull { if (it.id == orderId) change(it) else it }, updated = System.currentTimeMillis()))
+        }
+        current()
+    }
+
+    /** "📦 Parts on order" on the job screen: when each arrives, and buttons to fix it. */
+    private fun partsOnOrder(id: String, job: Job) {
+        val by = job.partsBy()
+        if (job.orders.isNotEmpty()) {
+            header("📦 Parts on order")
+            if (by.isNotEmpty() && job.visitAt > 0 && dateOf(job.visitAt) < by)
+                col.addView(label("⚠ The visit is before the parts arrive (${Deliveries.niceDay(by)}). Change the visit or offer new times.", 14f)
+                    .apply { setTextColor(0xFFB00020.toInt()) }, lp(top = 2))
+            for (o in job.orders) {
+                val c = card()
+                col.addView(c, lp(top = 6))
+                c.addView(label(o.product, 15f, bold = true))
+                val state = (if (o.status == Order.DELIVERED) "✓ " + o.news.ifBlank { "Delivered" }
+                else o.news.ifBlank { if (o.expected.isNotEmpty()) "Arrives by ${Deliveries.niceDay(o.expected)}" else "Arrival day not known" }) +
+                    (if (o.store.isNotBlank()) " · ${o.store}" else "")
+                c.addView(label(state, 14f).apply { if (o.status == Order.DELAYED) setTextColor(0xFFB00020.toInt()) })
+                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                c.addView(r, lp(top = 4))
+                fun b(t: String, w: Float = 1f, f: () -> Unit) =
+                    r.addView(button(t, filled = false, onClick = f), LinearLayout.LayoutParams(0, dp(44), w).apply { marginEnd = dp(4) })
+                if (o.status != Order.DELIVERED) {
+                    b("📅 Date") {
+                        pickDay(o.expected, "When does it arrive?") { d -> setOrder(id, o.id) { it.copy(expected = d, news = "") } }
+                    }
+                    b("✓ Here") {
+                        val today = java.time.LocalDate.now().toString()
+                        val early = o.expected.isNotEmpty() && today < o.expected
+                        setOrder(id, o.id) { it.copy(status = Order.DELIVERED, news = "Delivered ${Deliveries.niceDay(today)}") }
+                        val j = store.job(id) ?: return@b
+                        if (early && j.partsBy().isEmpty() && j.invoice.phone.isNotBlank()) {
+                            val n = Deliveries.News(newId(), Deliveries.Kind.EARLY, id, o.id, o.product, o.expected, today, "")
+                            AlertDialog.Builder(this).setTitle("Arrived early")
+                                .setMessage("All the parts are here. Text ${j.invoice.name.ifBlank { "the customer" }} to offer an earlier visit?")
+                                .setPositiveButton("Pick times to offer") { _, _ -> offerTimes(id, today, Deliveries.earlyIntro(n)) }
+                                .setNegativeButton("No", null).show()
+                        }
+                    }
+                }
+                if (o.url.isNotBlank()) b("🔗 Link") {
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Order link", o.url))
+                    toast("Link copied")
+                }
+                b("✕", 0.6f) {
+                    confirm("Take \"${o.product}\" off the parts on order?", "Remove") { setOrder(id, o.id) { null } }
+                }
+            }
+        }
+        val r = hrow()
+        r.addView(button("➕ Part on order", filled = false) { addOrder(id) }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        if (job.orders.any { it.status != Order.DELIVERED }) r.addView(button("📬 Check email", filled = false) { checkDeliveries() },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(6) })
+    }
+
+    private fun addOrder(id: String) {
+        val e = EditText(this).apply { hint = "What's coming (e.g. 50 gal water heater)"; setPadding(dp(16), dp(12), dp(16), dp(12)) }
+        AlertDialog.Builder(this).setTitle("Part on order").setView(e)
+            .setPositiveButton("Next: arrival day") { _, _ ->
+                val what = e.text.toString().trim().ifEmpty { "Parts" }
+                pickDay("", "When does it arrive?") { d ->
+                    leaving?.invoke(); leaving = null
+                    store.job(id)?.let { j -> store.put(j.copy(orders = j.orders + Order(product = what, expected = d), updated = System.currentTimeMillis())) }
+                    current()
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    /** A day as yyyy-MM-dd. */
+    private fun pickDay(initial: String, title: String, then: (String) -> Unit) {
+        val d = runCatching { java.time.LocalDate.parse(initial) }.getOrDefault(java.time.LocalDate.now().plusDays(3))
+        DatePickerDialog(this, { _, y, m, day -> then(java.time.LocalDate.of(y, m + 1, day).toString()) },
+            d.year, d.monthValue - 1, d.dayOfMonth).apply { setTitle(title) }.show()
+    }
+
+    private fun checkDeliveries() {
+        toast("Checking your email for shipping news…")
+        io.execute {
+            val r = runCatching { Deliveries.check(this) }
+            main.post {
+                r.onFailure { e ->
+                    Problems.show(this, "Couldn't check the delivery emails", "Job screen › Check email", e,
+                        extra = Deliveries.lastReport)
+                }
+                r.onSuccess { res ->
+                    if (res.error != null) {
+                        AlertDialog.Builder(this).setTitle("Couldn't check the delivery emails").setMessage(res.error)
+                            .setPositiveButton("Copy details") { _, _ -> Problems.copy(this,
+                                Problems.report("Job screen › Check email", null, res.error, Deliveries.lastReport)) }
+                            .setNegativeButton("OK", null).show()
+                    } else {
+                        toast(if (res.checked == 0) "No new shipping emails" else "Read ${res.checked} new shipping emails · ${res.updated} update(s)")
+                        if (leaving == null || res.updated > 0) { leaving?.invoke(); leaving = null; current() }
+                        showDeliveryNews()
+                    }
+                }
+            }
+        }
+    }
+
+    private var newsShowing = false
+
+    /** One prompt per piece of news: arrived early → offer an earlier visit; delayed → say why and offer new times. */
+    private fun showDeliveryNews() {
+        if (newsShowing || isFinishing) return
+        val n = Deliveries.news(this).firstOrNull() ?: return
+        val job = store.job(n.jobId)
+        if (job == null) { Deliveries.dismiss(this, n.id); showDeliveryNews(); return }
+        val who = job.invoice.name.ifBlank { "the customer" }
+        val visit = if (job.visitAt > 0) "The visit is ${SimpleDateFormat("EEE MMM d 'at' h:mm a", Locale.US).format(Date(job.visitAt))}."
+        else "No visit booked yet."
+        val (title, message, intro, from) = when (n.kind) {
+            Deliveries.Kind.EARLY -> listOf("📦 Arrived early",
+                "${n.product} for $who (#${job.shownNumber()}) was delivered ${Deliveries.niceDay(n.now)}, before ${Deliveries.niceDay(n.was)}.\n\n" +
+                    "$visit Text $who to see if they want an earlier visit?",
+                Deliveries.earlyIntro(n), java.time.LocalDate.now().toString())
+            Deliveries.Kind.DELAYED -> listOf("⏳ Shipment delayed",
+                "${n.product} for $who (#${job.shownNumber()}) is delayed" + (if (n.reason.isNotBlank()) ": ${n.reason}" else "") +
+                    ".\nNow due ${Deliveries.niceDay(n.now)}" + (if (n.was.isNotBlank()) " (was ${Deliveries.niceDay(n.was)})" else "") +
+                    ".\n\n$visit Text $who about the delay with new times?",
+                Deliveries.delayIntro(n), n.now)
+        }
+        newsShowing = true
+        var handled = false
+        AlertDialog.Builder(this).setTitle(title).setMessage(message)
+            .setPositiveButton("Pick times to text") { _, _ -> handled = true; Deliveries.dismiss(this, n.id); offerTimes(job.id, from, intro) }
+            .setNeutralButton("Open job") { _, _ -> handled = true; Deliveries.dismiss(this, n.id); show({ jobScreen(job.id) }) }
+            .setNegativeButton("Dismiss") { _, _ -> handled = true; Deliveries.dismiss(this, n.id) }
+            .setOnDismissListener { newsShowing = false; if (handled) main.post { if (!newsShowingBlocked) showDeliveryNews() } }
+            .show()
+    }
+
+    /** True while the time picker for offering times is open, so the next news waits. */
+    private var newsShowingBlocked = false
+
+    private fun offered(id: String): List<Long> =
+        getSharedPreferences("offered", MODE_PRIVATE).getString(id, "")!!.split(',').mapNotNull { it.toLongOrNull() }
+
+    private fun setOffered(id: String, times: List<Long>) =
+        getSharedPreferences("offered", MODE_PRIVATE).edit().putString(id, times.joinToString(",")).apply()
+
+    /**
+     * Pick a few days and times, then text them to the customer. The earliest day allowed is
+     * [minDay] or the day the parts arrive, whichever is later. [intro]: news to say first.
+     */
+    private fun offerTimes(id: String, minDay: String = "", intro: String = "") {
+        leaving?.invoke()
+        val job = store.job(id) ?: return
+        val today = java.time.LocalDate.now().toString()
+        val earliest = listOf(minDay, job.partsBy(), today).filter { it.isNotEmpty() }.max()
+        val zone = java.time.ZoneId.systemDefault()
+        val times = mutableListOf<Long>()
+        val f = SimpleDateFormat("EEE MMM d, h:mm a", Locale.US)
+        val hm = SimpleDateFormat("h:mm a", Locale.US)
+        newsShowingBlocked = true
+        lateinit var list: () -> Unit
+        fun done() { newsShowingBlocked = false }
+        fun addTime() {
+            val start = java.time.LocalDate.parse(earliest).let { if (it.toString() == today) it.plusDays(1) else it }
+            val last = times.maxOrNull()?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+            val d = if (last != null && !last.isBefore(start)) last else start
+            DatePickerDialog(this, { _, y, m, day ->
+                val dayStart = java.time.LocalDate.of(y, m + 1, day).atStartOfDay(zone).toInstant().toEpochMilli()
+                val busy = JobCalendar.conflicts(store.jobs(), id, dayStart, 24 * 60,
+                    JobCalendar.busy(this, dayStart, dayStart + 86_400_000L, job.eventId)) +
+                    times.filter { it in dayStart until dayStart + 86_400_000L }.map { JobCalendar.Busy(it, it + settings.visitMinutes * 60_000L, "(offered)", "", 0) }
+                android.app.TimePickerDialog(this, { _, h, min ->
+                    times += dayStart + (h * 60L + min) * 60_000L
+                    list()
+                }, 9, 0, false).apply {
+                    setTitle(if (busy.isEmpty()) "What time? (nothing else booked that day)"
+                    else "What time? Booked that day:\n" + busy.sortedBy { it.start }.joinToString("\n") { "${hm.format(Date(it.start))}–${hm.format(Date(it.end))}  ${it.title}" })
+                    setOnCancelListener { if (times.isEmpty()) done() else list() }
+                }.show()
+            }, d.year, d.monthValue - 1, d.dayOfMonth).apply {
+                datePicker.minDate = java.time.LocalDate.parse(earliest).atStartOfDay(zone).toInstant().toEpochMilli()
+                setTitle(if (job.partsBy().isNotEmpty()) "Day to offer (parts by ${Deliveries.niceDay(job.partsBy())})" else "Day to offer")
+                setOnCancelListener { if (times.isEmpty()) done() else list() }
+            }.show()
+        }
+        list = {
+            AlertDialog.Builder(this).setTitle("Times to offer (${times.size})")
+                .setMessage(times.sorted().joinToString("\n") { "• " + f.format(Date(it)) } +
+                    "\n\nAdd another, or text these to ${job.invoice.name.ifBlank { "the customer" }}.")
+                .setPositiveButton("Text them") { _, _ -> done(); sendOffer(id, times.sorted(), intro) }
+                .setNeutralButton("➕ Another time") { _, _ -> addTime() }
+                .setNegativeButton("Remove last") { _, _ -> times.removeAt(times.lastIndex); if (times.isEmpty()) addTime() else list() }
+                .setOnCancelListener { done() }
+                .show()
+        }
+        Problems.step("offer visit times, job #${job.shownNumber()}, from $earliest")
+        addTime()
+    }
+
+    private fun sendOffer(id: String, times: List<Long>, intro: String) {
+        val job = store.job(id) ?: return
+        setOffered(id, times)
+        val text = Deliveries.offerText(job.invoice.name.trim().substringBefore(' '), intro, times)
+        val phone = job.invoice.phone.trim()
+        val intent = if (phone.isNotEmpty()) Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(phone))).putExtra("sms_body", text)
+        else Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Send the times")
+        try { startActivity(intent) } catch (e: Exception) {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Times", text))
+            toast("No texting app found. The text is copied.")
+        }
+        toast("When they answer, tap Schedule visit and pick their time")
+    }
+
+    // ---- Recently deleted (undo) ----
+
+    private fun deletedNote() {
+        Sync.scheduleDeletes(this)
+        toast("Deleted. To undo: Home › Recently deleted")
+    }
+
+    /** Everything deleted in the last week, with boxes to choose what to bring back. */
+    private fun trashScreen() {
+        page("Recently deleted")
+        val items = store.trash()
+        col.addView(label("Deleted things stay in the Google Sheet for an hour, and here for a week. " +
+            "Tick what to bring back.", 14f), lp(top = 4))
+        if (items.isEmpty()) { col.addView(label("Nothing deleted lately.", 16f), lp(top = 16)); return }
+        val picked = mutableSetOf<Trashed>()
+        val restore = button("Bring back the ticked ones", filled = true) {}
+        fun refresh() { restore.isEnabled = picked.isNotEmpty(); restore.text = if (picked.isEmpty()) "Tick what to bring back" else "↩ Bring back ${picked.size}" }
+        val now = System.currentTimeMillis()
+        for (t in items) {
+            val c = card()
+            col.addView(c, lp(top = 6))
+            val box = android.widget.CheckBox(this).apply {
+                text = t.describe()
+                textSize = 16f
+                setOnCheckedChangeListener { _, on -> if (on) picked += t else picked -= t; refresh() }
+            }
+            c.addView(box)
+            val ago = (now - t.at) / 60_000
+            val whenText = when {
+                ago < 1 -> "just now"
+                ago < 60 -> "$ago min ago"
+                ago < 48 * 60 -> "${ago / 60} h ago"
+                else -> "${ago / 1440} days ago"
+            }
+            c.addView(label("Deleted $whenText" + when {
+                t.tab.isEmpty() -> ""
+                t.sheetGone -> " · out of the sheet (goes back up when brought back)"
+                else -> " · still in the sheet"
+            }, 13f))
+        }
+        col.addView(restore, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(16) })
+        restore.setOnClickListener {
+            val list = picked.toList()
+            store.restore(list)
+            list.filter { it.type == Trashed.JOB }.forEach { t -> if ((store.job(t.id)?.visitAt ?: 0) > 0) syncCalendar(t.id) }
+            Sync.schedule(this)
+            toast("Brought back ${list.size}")
+            current()
+        }
+        col.addView(button("Select all", filled = false) {
+            for (i in 0 until col.childCount) ((col.getChildAt(i) as? LinearLayout)?.getChildAt(0) as? android.widget.CheckBox)?.isChecked = true
+        }, lp(top = 6))
+        refresh()
+    }
+
     /** Runs once after a visit is picked (e.g. send the invite that was waiting for it). */
     private var afterVisit: (() -> Unit)? = null
 
@@ -1134,8 +1440,8 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(20) })
         if (old != null) col.addView(button("Delete", filled = false) {
             confirm("Delete this ${kind.title.lowercase()} entry?", "Delete") {
-                store.deleteLog(old.id); Sync.schedule(this)
-                if (kind == LogKind.RECEIPT) Receipts.file(this, old.id).delete()
+                store.deleteLog(old.id)
+                deletedNote()
                 goBack()
             }
         }, lp(top = 24))
@@ -1397,7 +1703,7 @@ class MainActivity : Activity() {
                 Sync.schedule(this); current()
             }
             .setNeutralButton("Delete") { _, _ ->
-                confirm("Delete this trip?", "Delete") { store.deleteTrip(t.id); Sync.schedule(this); current() }
+                confirm("Delete this trip?", "Delete") { store.deleteTrip(t.id); deletedNote(); current() }
             }
             .setNegativeButton("Cancel", null).show()
     }

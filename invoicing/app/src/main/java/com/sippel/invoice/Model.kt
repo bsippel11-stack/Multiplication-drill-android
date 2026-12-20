@@ -154,7 +154,12 @@ data class Job(
     /** When you're going out to it (0 = not scheduled), and its event in the calendar (0 = none). */
     val visitAt: Long = 0,
     val eventId: Long = 0,
+    /** Parts ordered for the job that have to arrive before the visit. */
+    val orders: List<Order> = emptyList(),
 ) : Record {
+    /** The day the last part still on its way should arrive ("" = nothing on order). */
+    fun partsBy(): String = orders.filter { it.status != Order.DELIVERED && it.expected.isNotBlank() }.maxOfOrNull { it.expected }.orEmpty()
+
     /** The number as printed: a quote's has a Q in front ("Q12202026-01"), an invoice's doesn't. */
     fun shownNumber(): String = if (number.isNotEmpty() && invoice.kind == Invoice.KINDS[0]) "Q$number" else number
 
@@ -167,6 +172,7 @@ data class Job(
         .put("pdfUri", pdfUri).put("driveLink", driveLink).put("milesFromTrips", milesFromTrips)
         .put("lat", lat).put("lon", lon)
         .put("updated", updated).put("uploaded", uploaded).put("visitAt", visitAt).put("eventId", eventId)
+        .put("orders", JSONArray(orders.map { it.toJson() }))
 
     companion object {
         fun fromJson(o: JSONObject) = Job(
@@ -174,7 +180,36 @@ data class Job(
             o.optLong("pdfAt"), o.optString("pdfName"), o.optString("pdfUri"), o.optString("driveLink"),
             o.optBoolean("milesFromTrips", true), o.optDouble("lat", 0.0), o.optDouble("lon", 0.0),
             o.optLong("updated"), o.optLong("uploaded"), o.optLong("visitAt"), o.optLong("eventId"),
+            o.optJSONArray("orders")?.let { a -> (0 until a.length()).map { Order.fromJson(a.getJSONObject(it)) } }.orEmpty(),
         )
+    }
+}
+
+/**
+ * A part ordered for a job (usually online), and when it should arrive. Shipping emails
+ * (read through the Google Sheet script) move it along: shipped, delayed, delivered.
+ */
+data class Order(
+    val id: String = newId(),
+    val product: String,
+    val store: String = "",
+    val url: String = "",
+    /** Expected by this day, "2026-12-29" ("" = not known). */
+    val expected: String = "",
+    val status: String = WAITING,
+    /** The latest news, e.g. "Delayed: weather in Memphis". */
+    val news: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("product", product).put("store", store).put("url", url)
+        .put("expected", expected).put("status", status).put("news", news)
+
+    companion object {
+        const val WAITING = "on order"
+        const val SHIPPED = "shipped"
+        const val DELAYED = "delayed"
+        const val DELIVERED = "delivered"
+        fun fromJson(o: JSONObject) = Order(o.optString("id").ifEmpty { newId() }, o.optString("product"), o.optString("store"),
+            o.optString("url"), o.optString("expected"), o.optString("status").ifEmpty { WAITING }, o.optString("news"))
     }
 }
 

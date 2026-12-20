@@ -25,12 +25,18 @@ class ScreenshotTest {
         val job = Job(invoice = Invoice(name = "Tim Sughroue", phone = "847-555-0100", street = "431 Mahogany Drive",
             city = "Algonquin", state = "IL", zip = "60102", mileage = "23.4", paid = true,
             items = listOf(Item("Toilet install", "450"), Item("Toilet install", "350"), Item(), Item())), pdfAt = 1, pdfName = "x.pdf",
-            visitAt = System.currentTimeMillis() + 86_400_000L)
+            visitAt = System.currentTimeMillis() + 86_400_000L,
+            orders = listOf(Order(product = "Rheem 50 gal gas water heater", store = "Ferguson", url = "https://ferguson.com/x",
+                expected = java.time.LocalDate.now().plusDays(4).toString(), status = Order.DELAYED,
+                news = "Delayed: weather in Memphis · now Thu Dec 24"),
+                Order(product = "Toilet flange", store = "Amazon", status = Order.DELIVERED, news = "Delivered Sun Dec 20")))
         store.put(job)
         store.put(Job(invoice = Invoice(name = "Mary Jones", street = "12 Main St", city = "Cary")))
         store.put(Trip(jobId = job.id, label = "Tim Sughroue", address = "431 Mahogany Drive", miles = 23.4, end = System.currentTimeMillis()))
         store.put(LogEntry(kind = "GAS", values = mapOf("total" to "52.10", "gallons" to "15.2", "station" to "Shell")))
         store.put(LogEntry(kind = "REPAIR", values = mapOf("what" to "Front brakes", "cost" to "389.00", "shop" to "Midas")))
+        store.put(LogEntry(id = "gone1", kind = "GAS", values = mapOf("total" to "61.20", "station" to "Mobil"), uploaded = 5, updated = 5))
+        store.deleteLog("gone1")
         store.put(LogEntry(kind = "OTHER", values = mapOf("what" to "Milwaukee PEX expander", "cost" to "429.00", "category" to "Tools", "vendor" to "Home Depot")))
 
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
@@ -39,6 +45,7 @@ class ScreenshotTest {
             .first { it.name == name && it.parameterCount == args.size }.apply { isAccessible = true }.invoke(a, *args)
         shoot(a, "home")
         call("jobScreen", job.id); shoot(a, "job")
+        call("trashScreen"); shoot(a, "trash")
         call("logScreen", LogKind.GAS, null); shoot(a, "gas")
         call("historyScreen"); shoot(a, "history")
         call("settingsScreen"); shoot(a, "settings")

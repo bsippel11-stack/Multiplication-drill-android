@@ -33,6 +33,16 @@ object Sync {
         runCatching { WorkManager.getInstance(c).enqueueUniqueWork("upload", ExistingWorkPolicy.REPLACE, req) }
     }
 
+    /** Takes deleted rows out of the sheet once they're past the hour Undo keeps them for. */
+    fun scheduleDeletes(c: Context) {
+        val req = OneTimeWorkRequestBuilder<Upload>()
+            .setInitialDelay(Trashed.HOLD_MS / 60_000 + 2, TimeUnit.MINUTES)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        runCatching { WorkManager.getInstance(c).enqueueUniqueWork("deletes", ExistingWorkPolicy.REPLACE, req) }
+    }
+
     class Upload(c: Context, p: WorkerParameters) : Worker(c, p) {
         override fun doWork(): androidx.work.ListenableWorker.Result {
             val r = run(applicationContext)
@@ -50,6 +60,8 @@ object Sync {
     @Synchronized fun run(c: Context): Result {
         val settings = Settings(c)
         val store = Store.get(c)
+        // Past a week in Recently deleted: their PDF and receipt photo go too.
+        store.emptyTrash().forEach { pdfFile(c, it.id).delete(); Receipts.file(c, it.id).delete() }
         if (settings.sheetUrl.isBlank()) return Result(0, NOT_SET_UP)
         val pending = store.pending()
         val deletes = store.deleted()

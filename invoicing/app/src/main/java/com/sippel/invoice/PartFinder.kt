@@ -28,7 +28,9 @@ object PartFinder {
 
     /** One product Claude found. [price] is from the search results, so it can be out of date. [store]: as Claude named it. */
     data class Pick(val name: String, val shop: Parts.Shop?, val url: String, val price: Double?, val note: String,
-                    val store: String = shop?.title.orEmpty())
+                    val store: String = shop?.title.orEmpty(),
+                    /** Latest estimated delivery to him, "2026-12-29"; "" when it's in stock nearby to pick up. */
+                    val delivery: String = "")
 
     /** Claude's answer: the products (cheapest first when price was asked for), and a note on the search. */
     data class Answer(val picks: List<Pick>, val note: String) {
@@ -57,7 +59,9 @@ You have up to $MAX_SEARCHES web searches in all: short searches, one at a time,
 Every url must be the product's own page (homedepot.com/p/..., ferguson.com/product/..., etc.), not a search page.
 Answer with only this JSON, nothing else:
 {"options": [{"name": "short product name with brand and model", "store": "store name", "url": "product page link",
-  "price": price in dollars as a number or null if not shown, "note": "one short sentence, e.g. in stock, ships free"}],
+  "price": price in dollars as a number or null if not shown, "note": "one short sentence, e.g. in stock, ships free",
+  "delivery": "YYYY-MM-DD: the LATEST estimated delivery date to Crystal Lake, IL 60014 if it has to be shipped
+   (use the store's estimate, or its shipping time counted from today); empty if it's in stock at a store nearby"}],
  "note": "one short sentence about the search"}
 If you can't find it anywhere, give "options": [] and say why in "note".
 """.trimIndent()
@@ -117,7 +121,7 @@ If you can't find it anywhere, give "options": [] and say why in "note".
                     .userLocation(UserLocation.builder().city("Crystal Lake").region("Illinois").country("US")
                         .timezone("America/Chicago").build())
                     .build())
-                .addUserMessage(request)
+                .addUserMessage("Today is ${java.time.LocalDate.now()}. $request")
             note("sending…")
             var response: Message = client.messages().create(params.build())
             note("answer 1: " + describe(response))
@@ -193,6 +197,7 @@ If you can't find it anywhere, give "options": [] and say why in "note".
             else -> null
         }
         val price = if (o.isNull("price")) null else o.optDouble("price").takeIf { !it.isNaN() && it > 0 }
-        return Pick(o.optString("name").trim(), shop, url, price, o.optString("note").trim(), store.ifBlank { shop?.title.orEmpty() })
+        val delivery = o.optString("delivery").trim().takeIf { Regex("\\d{4}-\\d{2}-\\d{2}").matches(it) }.orEmpty()
+        return Pick(o.optString("name").trim(), shop, url, price, o.optString("note").trim(), store.ifBlank { shop?.title.orEmpty() }, delivery)
     }
 }

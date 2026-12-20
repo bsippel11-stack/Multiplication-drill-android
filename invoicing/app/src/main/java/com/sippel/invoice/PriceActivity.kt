@@ -54,6 +54,10 @@ class PriceActivity : Activity() {
     private var priced: MutableList<Parts.Priced?> = mutableListOf()
     private var heading = ""
     private var describe = ""
+    /** Has to be shipped: arrives by this day ("2026-12-29"), from where, and its page. "" = picked up locally. */
+    private var arrives = ""
+    private var orderStore = ""
+    private var orderUrl = ""
 
     /** Called with what the price script found on the page, while waiting for one. */
     private var onPage: (() -> Unit)? = null
@@ -294,6 +298,9 @@ class PriceActivity : Activity() {
         Parts.forget(this, listOf(partKey))
         heading = name
         describe = name
+        arrives = pick.delivery
+        orderStore = pick.store.ifBlank { shop.title }
+        orderUrl = pick.url
         parts = listOf(Parts.Part(partKey, name, 1, wish.name, shop, wish.cheapest))
         priced = mutableListOf(null)
         find(0, shop, pick)
@@ -570,6 +577,28 @@ class PriceActivity : Activity() {
 
         col.addView(text("Parts cost with tax: ${Parts.money(t.total)}", 18f, bold = true))
 
+        // Shipped parts: the visit can't be before they arrive.
+        val shipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val shipText = text("", 15f)
+        fun showShip() {
+            shipText.text = if (arrives.isNotBlank()) "📦 Has to ship: arrives by ${niceDay(arrives)}" else "Picked up locally (not shipped)"
+        }
+        showShip()
+        shipRow.addView(shipText, LinearLayout.LayoutParams(0, -2, 1f))
+        shipRow.addView(button(if (arrives.isBlank()) "It ships" else "Change", filled = false) {
+            val c = java.util.Calendar.getInstance()
+            if (arrives.isNotBlank()) runCatching { val (y, m, d) = arrives.split("-").map { it.toInt() }; c.set(y, m - 1, d) }
+            else c.add(java.util.Calendar.DAY_OF_MONTH, 5)
+            android.app.DatePickerDialog(this, { _, y, m, d ->
+                arrives = "%04d-%02d-%02d".format(y, m + 1, d)
+                if (orderStore.isBlank()) orderStore = parts.firstOrNull()?.shop?.title.orEmpty()
+                showShip()
+            }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH))
+                .apply { setTitle("Arrives by"); datePicker.minDate = System.currentTimeMillis() - 1000 }.show()
+        }, LinearLayout.LayoutParams(-2, dp(44)))
+        if (arrives.isNotBlank()) shipRow.addView(button("✕", filled = false) { arrives = ""; showShip() }, LinearLayout.LayoutParams(dp(48), dp(44)))
+        col.addView(shipRow)
+
         // Labor (the markup): one line on the quote for the whole category, parts cost rounded up plus labor.
         val category = heading
         col.addView(text("Your labor for $category", 15f, bold = true, color = brand), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
@@ -620,7 +649,8 @@ class PriceActivity : Activity() {
             Problems.step("priced $category: $$price (${if (more) "add something else" else action})")
             setResult(RESULT_OK, Intent().putExtra(RESULT_DESCRIPTION, category).putExtra(RESULT_AMOUNT, price.toString())
                 .putExtra(RESULT_COST, cost.toString()).putExtra(RESULT_DETAIL, describe).putExtra(RESULT_ACTION, action)
-                .putExtra(RESULT_MORE, more))
+                .putExtra(RESULT_MORE, more)
+                .putExtra(RESULT_ARRIVES, arrives).putExtra(RESULT_STORE, orderStore).putExtra(RESULT_URL, orderUrl.ifBlank { web.url.orEmpty() }))
             finish()
         }
         fun add(b: Button) = col.addView(b, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(8) })
@@ -666,6 +696,10 @@ class PriceActivity : Activity() {
         cover.visibility = View.GONE
     }
 
+    private fun niceDay(day: String) = runCatching {
+        java.time.LocalDate.parse(day).format(java.time.format.DateTimeFormatter.ofPattern("EEE MMM d", java.util.Locale.US))
+    }.getOrDefault(day)
+
     private fun trim(d: Double) = if (d == Math.floor(d)) d.toInt().toString() else d.toString()
 
     // ---- Small helpers ----
@@ -709,6 +743,10 @@ class PriceActivity : Activity() {
         const val ACTION_QUOTE = "quote"
         /** true: keep this line and go back to pick another product (the quote is made later). */
         const val RESULT_MORE = "more"
+        /** Has to ship: arrives by "2026-12-29" ("" = local), from [RESULT_STORE], its page [RESULT_URL]. */
+        const val RESULT_ARRIVES = "arrives"
+        const val RESULT_STORE = "store"
+        const val RESULT_URL = "url"
         /** How many lines are already waiting for the quote (for the button's wording). */
         const val EXTRA_IN_QUOTE = "inQuote"
         const val ACTION_LINE = "line"

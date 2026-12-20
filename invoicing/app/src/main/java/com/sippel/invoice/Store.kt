@@ -18,6 +18,8 @@ class Store private constructor(private val file: File) {
     private var customers = mutableListOf<Customer>()
     /** Rows to take out of the sheet: (tab, id). */
     private var deleted = mutableListOf<Pair<String, String>>()
+    /** Deleted jobs, entries and trips, kept so they can be brought back. */
+    private var trash = mutableListOf<Trashed>()
 
     init { load() }
 
@@ -68,24 +70,70 @@ class Store private constructor(private val file: File) {
         save()
     }
 
-    @Synchronized fun deleteJob(id: String) {
+    @Synchronized fun deleteJob(id: String, now: Long = System.currentTimeMillis()) {
         val j = jobs.firstOrNull { it.id == id } ?: return
         jobs.remove(j)
-        if (j.uploaded > 0) deleted += "Invoices" to id
+        trash += Trashed(Trashed.JOB, now, j.toJson(), if (j.uploaded > 0) "Invoices" else "")
         save()
     }
-    @Synchronized fun deleteLog(id: String) {
+    @Synchronized fun deleteLog(id: String, now: Long = System.currentTimeMillis()) {
         val l = logs.firstOrNull { it.id == id } ?: return
         logs.remove(l)
-        if (l.uploaded > 0) deleted += LogKind.valueOf(l.kind).tab to id
+        trash += Trashed(Trashed.LOG, now, l.toJson(), if (l.uploaded > 0) LogKind.valueOf(l.kind).tab else "")
         save()
     }
-    @Synchronized fun deleteTrip(id: String) {
+    @Synchronized fun deleteTrip(id: String, now: Long = System.currentTimeMillis()) {
         val t = trips.firstOrNull { it.id == id } ?: return
         trips.remove(t)
-        if (t.uploaded > 0) deleted += "Trips" to id
+        trash += Trashed(Trashed.TRIP, now, t.toJson(), if (t.uploaded > 0) "Trips" else "")
         if (t.jobId.isNotEmpty()) refreshMiles(t.jobId)
         save()
+    }
+
+    /** Recently deleted, newest first. */
+    @Synchronized fun trash(): List<Trashed> = trash.sortedByDescending { it.at }
+
+    /**
+     * Brings deleted things back. If their sheet row is still there (under an hour), it stays;
+     * if it was already taken out, they go up again.
+     */
+    @Synchronized fun restore(items: List<Trashed>) {
+        for (t in items) {
+            if (trash.none { it.at == t.at && it.id == t.id }) continue
+            trash.removeAll { it.at == t.at && it.id == t.id }
+            val gone = t.sheetGone
+            when (t.type) {
+                Trashed.JOB -> Job.fromJson(t.item).let { j ->
+                    jobs.removeAll { it.id == j.id }
+                    jobs += if (gone) j.copy(uploaded = 0, eventId = 0) else j.copy(eventId = 0)
+                }
+                Trashed.LOG -> LogEntry.fromJson(t.item).let { l -> logs.removeAll { it.id == l.id }; logs += if (gone) l.copy(uploaded = 0) else l }
+                Trashed.TRIP -> Trip.fromJson(t.item).let { tr ->
+                    trips.removeAll { it.id == tr.id }; trips += if (gone) tr.copy(uploaded = 0) else tr
+                    if (tr.jobId.isNotEmpty()) refreshMiles(tr.jobId)
+                }
+            }
+        }
+        save()
+    }
+
+    /**
+     * Sheet rows of things deleted over an hour ago, ready to take out of the sheet. Things
+     * deleted in the last hour stay in the sheet, so Undo can bring them back as they were.
+     */
+    @Synchronized fun deleted(now: Long = System.currentTimeMillis()): List<Pair<String, String>> =
+        deleted.toList() + trash.filter { it.tab.isNotEmpty() && !it.sheetGone && now - it.at >= Trashed.HOLD_MS }.map { it.tab to it.id }
+
+    /** Waiting to be taken out of the sheet, including those still held for undo. */
+    @Synchronized fun deletesWaiting(): Int = deleted.size + trash.count { it.tab.isNotEmpty() && !it.sheetGone }
+
+    /** Drops what's been in the trash over a week. Returns them, so their files can go too. */
+    @Synchronized fun emptyTrash(now: Long = System.currentTimeMillis()): List<Trashed> {
+        val old = trash.filter { now - it.at > Trashed.KEEP_MS && (it.tab.isEmpty() || it.sheetGone) }
+        if (old.isEmpty()) return old
+        trash.removeAll(old.toSet())
+        save()
+        return old
     }
 
     @Synchronized fun milesFor(jobId: String): Double = trips.filter { it.jobId == jobId && it.end > 0 }.sumOf { it.miles }
@@ -105,8 +153,12 @@ class Store private constructor(private val file: File) {
     @Synchronized fun pending(): List<Record> = jobs.filter { it.pending && it.pdfAt > 0 } +
         trips.filter { it.pending && it.end > 0 } + logs.filter { it.pending }
 
-    @Synchronized fun deleted(): List<Pair<String, String>> = deleted.toList()
-    @Synchronized fun clearDeleted(done: List<Pair<String, String>>) { deleted.removeAll(done.toSet()); save() }
+    @Synchronized fun clearDeleted(done: List<Pair<String, String>>) {
+        val set = done.toSet()
+        deleted.removeAll(set)
+        trash = trash.map { if (it.tab.isNotEmpty() && (it.tab to it.id) in set) it.copy(sheetGone = true) else it }.toMutableList()
+        save()
+    }
 
     /** Marks records uploaded, unless they changed again after [sentUpdated]. */
     @Synchronized fun markUploaded(sent: Map<String, Long>, links: Map<String, String>) {
@@ -134,6 +186,7 @@ class Store private constructor(private val file: File) {
             trips = list("trips", Trip::fromJson)
             logs = list("logs", LogEntry::fromJson)
             deleted = list("deleted") { it.getString("tab") to it.getString("id") }
+            trash = list("trash", Trashed::fromJson)
             customers = list("customers", Customer::fromJson)
             // Jobs from before day numbers: number them by day, in the order they were made.
             val old = jobs.filter { !NUMBER.matches(it.number) }.sortedBy { it.created }
@@ -155,6 +208,7 @@ class Store private constructor(private val file: File) {
             .put("logs", JSONArray(logs.map { it.toJson() }))
             .put("customers", JSONArray(customers.map { it.toJson() }))
             .put("deleted", JSONArray(deleted.map { JSONObject().put("tab", it.first).put("id", it.second) }))
+            .put("trash", JSONArray(trash.map { it.toJson() }))
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
@@ -258,5 +312,42 @@ class Settings(context: Context) {
         /** 890 Broadway Ave, Lakewood (the point the web tool measured mileage to). */
         const val HOME_LAT = 42.22915214285841
         const val HOME_LON = -88.3536583571264
+    }
+}
+
+/** Something deleted, kept for undo. [tab]: its sheet tab if it was in the sheet; [sheetGone]: its row was taken out. */
+data class Trashed(val type: String, val at: Long, val item: JSONObject, val tab: String = "", val sheetGone: Boolean = false) {
+    val id: String get() = item.optString("id")
+
+    fun toJson(): JSONObject = JSONObject().put("type", type).put("at", at).put("item", item).put("tab", tab).put("gone", sheetGone)
+
+    /** One line for the list: "Invoice #12202026-01 · Jane Smith · $450". */
+    fun describe(): String = runCatching {
+        when (type) {
+            JOB -> Job.fromJson(item).let { j ->
+                listOf("${j.invoice.kind} #${j.shownNumber()}", j.invoice.name, j.invoice.totalValue().takeIf { it.signum() > 0 }?.let { Invoice.dollars(it) })
+                    .filter { !it.isNullOrBlank() }.joinToString(" · ")
+            }
+            LOG -> LogEntry.fromJson(item).let { l ->
+                val k = runCatching { LogKind.valueOf(l.kind) }.getOrNull()
+                listOf(k?.title ?: l.kind, l.date, k?.fields?.firstOrNull { it.money }?.let { f -> l[f.key].takeIf { it.isNotBlank() }?.let { "$$it" } },
+                    l.values.entries.firstOrNull { (key, v) -> v.isNotBlank() && k?.fields?.any { it.key == key && !it.number } == true }?.value?.take(40))
+                    .filter { !it.isNullOrBlank() }.joinToString(" · ")
+            }
+            else -> Trip.fromJson(item).let { t -> "Trip · ${dateOf(t.start)} · ${t.label.ifBlank { "Errand" }} · ${miles(t.miles)} mi" }
+        }
+    }.getOrDefault(type)
+
+    companion object {
+        const val JOB = "job"
+        const val LOG = "log"
+        const val TRIP = "trip"
+        /** Deleted rows stay in the Google Sheet this long, so Undo puts things back as they were. */
+        const val HOLD_MS = 60 * 60_000L
+        /** And stay in Recently deleted on the phone this long. */
+        const val KEEP_MS = 7 * 24 * 3600_000L
+
+        fun fromJson(o: JSONObject) = Trashed(o.getString("type"), o.getLong("at"), o.getJSONObject("item"),
+            o.optString("tab"), o.optBoolean("gone"))
     }
 }
