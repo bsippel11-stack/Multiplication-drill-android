@@ -69,3 +69,6 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 ## v2.24: Claude search fix and problem reports
 - Fixed: Claude part search crashed on the phone (`KotlinReflectionInternalError ... ServerToolUseBlock$Name`). R8 removed Kotlin metadata from the SDK's classes. `proguard-rules.pro` now matches all `com.anthropic.**` classes.
 - Problem reports (`Problems.kt`): crashes and errors are saved with WHERE / WHAT / WHY (likely) / STEPS / STACK. A crash shows a Copy details pop-up on the next start, error dialogs have Copy details, and Settings › Problem reports keeps the last 5. See the repo's CLAUDE.md for the rule that every app gets this.
+
+## v2.26: turning the phone no longer resets screens
+- Every activity handles rotation itself (`configChanges`), so a part search, a price check or a half-typed invoice stays put. Tested in `RotationTest`.

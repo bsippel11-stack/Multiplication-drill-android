@@ -40,6 +40,16 @@ The user is not at a computer: the report is the only way to see what went wrong
   metadata from the Anthropic SDK's classes. Tests passed on the computer, because they didn't run the shrunk code
   and the fake server never sent a web-search answer. One pasted report found it.
 
+## Rule for every app: turning the phone never resets a screen
+
+Every `<activity>` in every app's AndroidManifest.xml declares
+`android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"`,
+so Android keeps the activity (and a search, a form, a WebView, a running background job) instead of restarting it.
+Screens are built in code with match_parent/weights, so they re-flow to landscape by themselves.
+Why: turning the phone restarted the invoice app's price check and lost the Claude part search (v2.25).
+Test it: a Robolectric test calls `controller.configurationChange(landscape)` and checks the activity and its views
+are the same objects (`invoicing/.../RotationTest.kt`).
+
 ## Lessons for shrunk (R8) builds
 - Libraries read by reflection (Jackson + Kotlin, like the Anthropic SDK) need their classes matched by a keep rule
   so `@kotlin.Metadata` survives: `-keep,allowshrinking,allowoptimization class com.anthropic.**`.

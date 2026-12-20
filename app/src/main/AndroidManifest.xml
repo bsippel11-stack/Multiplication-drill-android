@@ -24,6 +24,7 @@
 
         <!-- App icon: setup, then on/off and DNS server. -->
         <activity
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask">
@@ -35,6 +36,7 @@
 
         <!-- Widget/tile before setup: jumps straight to the Private DNS setting. -->
         <activity
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
             android:name=".OpenSettingsActivity"
             android:excludeFromRecents="true"
             android:exported="false"
