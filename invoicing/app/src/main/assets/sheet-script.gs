@@ -9,8 +9,24 @@
  * a Drive folder named "Sippel Invoices" and linked in the PDF column.
  */
 
-function doGet() {
+function doGet(e) {
+  if (e && e.parameter && e.parameter.action === 'customers') return oldCustomers();
   return json({ ok: true, sheet: SpreadsheetApp.getActive().getName() });
+}
+
+/** The "Old customers" tab (copied in from the old tracker), as rows of column name → text. */
+function oldCustomers() {
+  var sh = SpreadsheetApp.getActive().getSheetByName('Old customers');
+  if (!sh) return json({ ok: false, error: 'No tab named "Old customers" in the sheet yet.' });
+  var values = sh.getDataRange().getDisplayValues();
+  if (values.length < 2) return json({ ok: true, rows: [] });
+  var head = values[0];
+  var rows = values.slice(1).map(function (r) {
+    var o = {};
+    head.forEach(function (h, i) { if (h && r[i] !== '') o[h] = r[i]; });
+    return o;
+  });
+  return json({ ok: true, rows: rows });
 }
 
 function doPost(e) {

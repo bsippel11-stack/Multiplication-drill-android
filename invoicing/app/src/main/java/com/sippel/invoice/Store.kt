@@ -14,6 +14,8 @@ class Store private constructor(private val file: File) {
     private var jobs = mutableListOf<Job>()
     private var trips = mutableListOf<Trip>()
     private var logs = mutableListOf<LogEntry>()
+    /** Customers from the old sheet tracker. */
+    private var customers = mutableListOf<Customer>()
     /** Rows to take out of the sheet: (tab, id). */
     private var deleted = mutableListOf<Pair<String, String>>()
 
@@ -38,6 +40,25 @@ class Store private constructor(private val file: File) {
         val day = java.text.SimpleDateFormat("MMddyyyy", java.util.Locale.US).format(java.util.Date(created))
         val used = jobs.mapNotNull { j -> j.number.takeIf { it.startsWith("$day-") }?.substringAfter('-')?.toIntOrNull() }
         return "%s-%02d".format(day, (used.maxOrNull() ?: 0) + 1)
+    }
+
+    @Synchronized fun customers(): List<Customer> = customers.toList()
+
+    /** Replaces the imported customers (keeping map positions already found). Returns how many. */
+    @Synchronized fun setCustomers(list: List<Customer>): Int {
+        val known = customers.associateBy { it.key + "|" + it.street.lowercase() }
+        customers = list.groupBy { it.key }.map { (_, same) ->
+            // Same name more than once: keep the row with the most filled in.
+            same.maxBy { listOf(it.phone, it.street, it.city, it.zip).count(String::isNotBlank) }
+        }.map { c -> known[c.key + "|" + c.street.lowercase()]?.let { c.copy(lat = it.lat, lon = it.lon) } ?: c }
+            .toMutableList()
+        save()
+        return customers.size
+    }
+
+    @Synchronized fun placeCustomer(c: Customer, lat: Double, lon: Double) {
+        customers = customers.map { if (it == c) it.copy(lat = lat, lon = lon) else it }.toMutableList()
+        save()
     }
 
     @Synchronized fun put(job: Job) { jobs.removeAll { it.id == job.id }; jobs += job; save() }
@@ -113,6 +134,7 @@ class Store private constructor(private val file: File) {
             trips = list("trips", Trip::fromJson)
             logs = list("logs", LogEntry::fromJson)
             deleted = list("deleted") { it.getString("tab") to it.getString("id") }
+            customers = list("customers", Customer::fromJson)
             // Jobs from before day numbers: number them by day, in the order they were made.
             val old = jobs.filter { !NUMBER.matches(it.number) }.sortedBy { it.created }
             if (old.isNotEmpty()) {
@@ -131,6 +153,7 @@ class Store private constructor(private val file: File) {
             .put("jobs", JSONArray(jobs.map { it.toJson() }))
             .put("trips", JSONArray(trips.map { it.toJson() }))
             .put("logs", JSONArray(logs.map { it.toJson() }))
+            .put("customers", JSONArray(customers.map { it.toJson() }))
             .put("deleted", JSONArray(deleted.map { JSONObject().put("tab", it.first).put("id", it.second) }))
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(o.toString())

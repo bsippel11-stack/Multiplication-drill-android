@@ -74,6 +74,24 @@ object Sync {
         return Result(sent)
     }
 
+    /** Reads the "Old customers" tab through the sheet script. Returns how many, or an error. */
+    fun importCustomers(c: Context): Pair<Int, String?> {
+        val url = Settings(c).sheetUrl
+        if (url.isBlank()) return 0 to NOT_SET_UP
+        val reply = try {
+            Net.get(url + (if ('?' in url) "&" else "?") + "action=customers", 60_000)
+        } catch (e: IOException) { return 0 to e.message }
+        val o = parse(reply) ?: return 0 to explain(reply)
+        if (!o.optBoolean("ok")) return 0 to o.optString("error", "The sheet couldn't read the Old customers tab.")
+        val rows = o.optJSONArray("rows") ?: JSONArray()
+        val list = (0 until rows.length()).mapNotNull { i ->
+            val r = rows.optJSONObject(i) ?: return@mapNotNull null
+            Customer.fromRow(r.keys().asSequence().associateWith { r.optString(it) })
+        }
+        if (list.isEmpty()) return 0 to "Found the tab but no names in it. Is there a Name or Customer column?"
+        return Store.get(c).setCustomers(list) to null
+    }
+
     fun pdfFile(c: Context, jobId: String) = File(File(c.filesDir, "pdf"), "$jobId.pdf")
 
     private fun parse(r: Reply): JSONObject? = runCatching { JSONObject(r.text()) }.getOrNull()

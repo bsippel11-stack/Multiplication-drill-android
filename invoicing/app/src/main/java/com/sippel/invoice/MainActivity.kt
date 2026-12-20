@@ -543,8 +543,13 @@ class MainActivity : Activity() {
                 Customer(newest.invoice.copy(phone = newest.invoice.phone.ifBlank { jobs.firstOrNull { it.invoice.phone.isNotBlank() }?.invoice?.phone.orEmpty() }),
                     placed?.lat ?: 0.0, placed?.lon ?: 0.0)
             }
+            .let { fromJobs ->
+                // Customers from the old sheet, unless they've had a job in the app since.
+                val have = fromJobs.map { it.inv.name.trim().lowercase() }.toSet()
+                fromJobs + store.customers().filter { it.key !in have }.map { Customer(it.invoice(), it.lat, it.lon) }
+            }
             .sortedBy { it.inv.name.trim().lowercase() }
-        if (customers.isEmpty()) { toast("No past customers yet. They show up here after their first job."); return }
+        if (customers.isEmpty()) { toast("No past customers yet. They show up here after their first job, or import them in Settings."); return }
         // Look up map positions of older jobs for next time.
         io.execute { runCatching { CaptureActivity.locatePastJobs(this) } }
 
@@ -821,6 +826,23 @@ class MainActivity : Activity() {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Sheet script", script))
             toast("Script copied")
         }, lp(top = 6))
+
+        header("Old customers")
+        val oldCount = label("${store.customers().size} customers imported from your old tracker", 14f)
+        col.addView(oldCount)
+        col.addView(button("Import old customers from the sheet", filled = false) {
+            settings.sheetUrl = url.text.toString()
+            oldCount.text = "Importing…"
+            io.execute {
+                val (n, err) = Sync.importCustomers(this)
+                main.post {
+                    oldCount.text = err?.let { "✗ $it" } ?: "✓ $n customers imported from your old tracker"
+                    if (err == null) io.execute { runCatching { CaptureActivity.locatePastJobs(this, 40) } }
+                }
+            }
+        }, lp(top = 4))
+        col.addView(label("In your old tracker: right-click its tab › Copy to › Existing spreadsheet › pick the Sippel sheet. " +
+            "In the Sippel sheet, rename that copied tab to: Old customers. Then tap Import. Import again any time; it replaces the list.", 13f))
 
         header("Knowing who texted an address")
         val perms = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

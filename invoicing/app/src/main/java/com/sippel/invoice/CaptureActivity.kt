@@ -268,8 +268,11 @@ class CaptureActivity : Activity() {
 
         /** A customer you've done a job for at this address before. */
         private fun fromPastJobs(c: Context, lead: Lead, log: MutableList<String>): Lead {
-            val past = Store.get(c).jobs().filter { TextParse.sameStreet(it.invoice.street, lead.street) }
-                .firstOrNull { it.invoice.name.isNotBlank() || it.invoice.phone.isNotBlank() }?.invoice ?: return lead
+            val store = Store.get(c)
+            val past = store.jobs().filter { TextParse.sameStreet(it.invoice.street, lead.street) }
+                .firstOrNull { it.invoice.name.isNotBlank() || it.invoice.phone.isNotBlank() }?.invoice
+                ?: store.customers().firstOrNull { TextParse.sameStreet(it.street, lead.street) }?.invoice()
+                ?: return lead
             log += "Past job here: ${past.name} ${past.phone}"
             return lead.copy(name = lead.name.ifBlank { past.name }, phone = lead.phone.ifBlank { past.phone },
                 city = lead.city.ifBlank { past.city }, state = lead.state.ifBlank { past.state }, zip = lead.zip.ifBlank { past.zip })
@@ -353,6 +356,10 @@ class CaptureActivity : Activity() {
                 val l = runCatching { locate(c, j.invoice) }.getOrNull() ?: continue
                 if (l.lat == 0.0) continue
                 store.job(j.id)?.let { store.put(it.copy(lat = l.lat, lon = l.lon)) }
+            }
+            for (cu in store.customers().filter { it.lat == 0.0 && it.street.isNotBlank() }.take(max)) {
+                val l = runCatching { locate(c, cu.invoice()) }.getOrNull() ?: continue
+                if (l.lat != 0.0) store.placeCustomer(cu, l.lat, l.lon)
             }
         }
 
