@@ -52,6 +52,7 @@ class QuoteTest {
         val d = JobCalendar.description(j)
         assertTrue(d, d.startsWith("Quote #Q12202026-01"))
         assertTrue(d, "431 Mahogany Drive" in d && "847-555-0100" in d && "Total: $1447.00" in d)
+        assertTrue(d, d.endsWith("[job:${j.id}]"))
     }
 
     @Test fun conflictsWarnButIncludeAppAndCalendar() {

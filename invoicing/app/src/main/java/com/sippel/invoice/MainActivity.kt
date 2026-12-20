@@ -560,7 +560,10 @@ class MainActivity : Activity() {
         col.addView(button("Delete this job", filled = false) {
             confirm("Delete this job${if (job.uploaded > 0) " (and its row in the Google Sheet)" else ""}?", "Delete") {
                 leaving = null
-                store.job(id)?.eventId?.let { JobCalendar.delete(this, it) }
+                store.job(id)?.let { j ->
+                    if (JobCalendar.allowed(this)) JobCalendar.deleteFor(this, j)
+                    else if (j.visitAt > 0) toast("Calendar access is off, so remove the visit from the calendar yourself.")
+                }
                 store.deleteJob(id)
                 Sync.pdfFile(this, id).delete()
                 Sync.schedule(this)
@@ -753,7 +756,8 @@ class MainActivity : Activity() {
         io.execute {
             val job = store.job(id) ?: return@execute
             if (job.visitAt <= 0) {
-                if (job.eventId > 0) { JobCalendar.delete(this, job.eventId); store.job(id)?.let { store.put(it.copy(eventId = 0)) } }
+                JobCalendar.deleteFor(this, job)
+                if (job.eventId > 0) store.job(id)?.let { store.put(it.copy(eventId = 0)) }
                 return@execute
             }
             val cal = JobCalendar.find(this, name)

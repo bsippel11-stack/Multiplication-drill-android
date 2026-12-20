@@ -67,6 +67,8 @@ object JobCalendar {
                 appendLine("Total: ${Invoice.dollars(inv.totalValue())}")
             }
             if (inv.notes.isNotBlank()) { appendLine(); appendLine(inv.notes.trim()) }
+            appendLine()
+            append(tag(job.id))
         }.trim()
     }
 
@@ -92,6 +94,13 @@ object JobCalendar {
             // Still there (and not deleted in the calendar app)?
             if (n > 0 && !deleted(c, job.eventId)) return job.eventId
         }
+        // Lost the id but the event is there? Update it rather than add a second one.
+        eventsFor(c, job.id).firstOrNull()?.let { found ->
+            val n = runCatching {
+                r.update(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, found), v, null, null)
+            }.getOrDefault(0)
+            if (n > 0) return found
+        }
         v.put(CalendarContract.Events.CALENDAR_ID, cal.id)
         val uri = runCatching { r.insert(CalendarContract.Events.CONTENT_URI, v) }.getOrNull() ?: return 0
         val id = ContentUris.parseId(uri)
@@ -112,6 +121,26 @@ object JobCalendar {
             !cur.moveToFirst() || cur.getInt(0) == 1
         } ?: true
     }.getOrDefault(true)
+
+    /** Marks a job's event, so it can be found even if the app lost its event id. */
+    fun tag(jobId: String) = "Sippel Plumbing app [job:$jobId]"
+
+    /** The job's events in any calendar, found by their tag. */
+    fun eventsFor(c: Context, jobId: String): List<Long> {
+        if (!allowed(c)) return emptyList()
+        return runCatching {
+            c.contentResolver.query(CalendarContract.Events.CONTENT_URI, arrayOf(CalendarContract.Events._ID),
+                "${CalendarContract.Events.DESCRIPTION} LIKE ? AND ${CalendarContract.Events.DELETED} = 0",
+                arrayOf("%[job:$jobId]%"), null)?.use { cur ->
+                buildList { while (cur.moveToNext()) add(cur.getLong(0)) }
+            } ?: emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    /** Takes the job's visit out of the calendar: its event, and any other carrying its tag. */
+    fun deleteFor(c: Context, job: Job) {
+        (eventsFor(c, job.id) + job.eventId).filter { it > 0 }.distinct().forEach { delete(c, it) }
+    }
 
     /** Something already booked when a visit would be. */
     data class Busy(val start: Long, val end: Long, val title: String, val where: String, val eventId: Long)
