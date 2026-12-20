@@ -16,10 +16,12 @@ object Parts {
     enum class Shop(val title: String) {
         HOME_DEPOT("Home Depot"), FERGUSON("Ferguson");
 
-        fun searchUrl(query: String): String {
+        /** The store's search; [cheapest]: sorted by price, low to high (Home Depot). */
+        fun searchUrl(query: String, cheapest: Boolean = false): String {
             val q = URLEncoder.encode(query, "UTF-8")
             return when (this) {
-                HOME_DEPOT -> "https://www.homedepot.com/s/" + q.replace("+", "%20")
+                HOME_DEPOT -> "https://www.homedepot.com/s/" + q.replace("+", "%20") +
+                    (if (cheapest) "?sortby=price&sortorder=asc" else "")
                 FERGUSON -> "https://www.ferguson.com/search/?q=$q"
             }
         }
@@ -55,7 +57,7 @@ object Parts {
     }
 
     /** One thing to buy. */
-    data class Part(val key: String, val name: String, val qty: Int, val query: String, val shop: Shop?)
+    data class Part(val key: String, val name: String, val qty: Int, val query: String, val shop: Shop?, val cheapest: Boolean = false)
 
     private const val BRAND = "Brand"
     private const val SIZE = "Size"
@@ -173,6 +175,61 @@ object Parts {
  return JSON.stringify(out);
 })()
 """.trimIndent()
+
+    // ---- Looking for a new part, said plainly ----
+
+    /** "find the cheapest Kohler toilet at Home Depot" → Kohler toilet, Home Depot, cheapest first. */
+    data class Wish(val name: String, val shop: Shop?, val cheapest: Boolean)
+
+    fun understand(text: String): Wish {
+        var t = " " + text.trim().replace(Regex("[?.!]+$"), "") + " "
+        val lower = t.lowercase()
+        val shop = when {
+            Regex("home ?depot|\\bhd\\b").containsMatchIn(lower) -> Shop.HOME_DEPOT
+            "ferguson" in lower -> Shop.FERGUSON
+            else -> null
+        }
+        val cheapest = Regex("cheapest|lowest[- ]price[d]?|least expensive|\\bcheap\\b|best price").containsMatchIn(lower)
+        val drop = listOf(
+            "(?:at|from|on|in) (?:the )?(?:home ?depot|hd|ferguson)(?:'s)?(?: website| site)?", "home ?depot", "ferguson",
+            "^\\s*(?:please )?(?:can you |could you )?(?:find|get|search(?: for)?|look(?: up| for)?|show)(?: me)?",
+            "the cheapest", "cheapest", "lowest[- ]price[d]?", "least expensive", "best price(?: on| for)?", "\\bcheap\\b",
+            "^\\s*(?:the|a|an)\\b",
+        )
+        for (d in drop) t = Regex(d, RegexOption.IGNORE_CASE).replace(t, " ")
+        val name = t.replace(Regex("\\s+"), " ").trim().removePrefix("the ").removePrefix("a ").trim()
+        return Wish(name.ifEmpty { text.trim() }, shop, cheapest)
+    }
+
+    // ---- Markup, remembered per category (Water heater, Sump pump...) ----
+
+    /** A markup as typed: "25%" (on the cost) or "$150" (added). */
+    data class Markup(val amount: Double, val percent: Boolean) {
+        override fun toString() = if (percent) "${trimNum(amount)}%" else "$${trimNum(amount)}"
+    }
+
+    fun parseMarkup(s: String): Markup? {
+        val t = s.trim()
+        val n = t.replace("%", "").replace("$", "").replace(",", "").trim().toDoubleOrNull() ?: return null
+        if (n < 0) return null
+        return Markup(n, !t.contains("$"))
+    }
+
+    private fun trimNum(d: Double) = if (d == Math.floor(d)) d.toLong().toString() else d.toString()
+
+    /** Cost with tax rounded up to the dollar, and your price: that plus the markup, in whole dollars. */
+    fun sellPrice(costWithTax: Double, markup: Markup?): Pair<Long, Long> {
+        val cost = Math.ceil(costWithTax - 0.000001).toLong()
+        val m = markup ?: return cost to cost
+        val price = if (m.percent) Math.ceil(cost * (1 + m.amount / 100) - 0.000001).toLong() else cost + Math.ceil(m.amount).toLong()
+        return cost to price
+    }
+
+    private fun markups(c: Context) = c.applicationContext.getSharedPreferences("markup", Context.MODE_PRIVATE)
+
+    fun markup(c: Context, category: String): Markup? = markups(c).getString(category.lowercase(), null)?.let(::parseMarkup)
+
+    fun setMarkup(c: Context, category: String, m: Markup) = markups(c).edit().putString(category.lowercase(), m.toString()).apply()
 
     // ---- Remembered product links and prices ----
 

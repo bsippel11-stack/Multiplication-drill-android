@@ -205,20 +205,24 @@ class PriceActivity : Activity() {
         title.text = "Add a part"
         cover.visibility = View.GONE
         val e = EditText(this).apply {
-            hint = "e.g. 1/2 in. SharkBite coupling"
+            hint = "e.g. find the cheapest Kohler toilet at Home Depot"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
-        AlertDialog.Builder(this).setTitle("What part?").setView(e)
-            .setPositiveButton("Next") { _, _ ->
-                val name = e.text.toString().trim()
-                if (name.isEmpty()) { finish(); return@setPositiveButton }
-                pickShop(name) { shop ->
-                    val key = Parts.FAVORITE + name
+        AlertDialog.Builder(this).setTitle("What are you looking for?")
+            .setMessage("Say it like you'd ask: the part, the store, and \"cheapest\" to sort by price.")
+            .setView(e)
+            .setPositiveButton("Search") { _, _ ->
+                val said = e.text.toString().trim()
+                if (said.isEmpty()) { finish(); return@setPositiveButton }
+                val wish = Parts.understand(said)
+                val go = { shop: Parts.Shop ->
+                    val key = Parts.FAVORITE + wish.name
                     Parts.forget(this, listOf(key))
-                    heading = name
-                    describe = name
-                    start(listOf(Parts.Part(key, name, 1, name, shop)))
+                    heading = wish.name
+                    describe = wish.name
+                    start(listOf(Parts.Part(key, wish.name, 1, wish.name, shop, wish.cheapest)))
                 }
+                if (wish.shop != null) go(wish.shop) else pickShop(wish.name, go)
             }
             .setNegativeButton("Cancel") { _, _ -> finish() }
             .setCancelable(false).show()
@@ -287,11 +291,12 @@ class PriceActivity : Activity() {
     private fun find(i: Int, shop: Parts.Shop) {
         val part = parts[i]
         title.text = "Find: ${part.name}" + (if (part.qty > 1) " (you need ${part.qty})" else "")
-        info.text = "${shop.title}${step(i)}: open the right product, then tap Use this product. The app remembers it."
+        info.text = "${shop.title}${step(i)}: " + (if (part.cheapest && shop == Parts.Shop.HOME_DEPOT) "sorted cheapest first. " else if (part.cheapest) "use the site's Sort to put the cheapest first. " else "") +
+            "Open the right product, then tap Use this product. The app remembers it."
         cover.visibility = View.GONE
         stopPolling()
         onPage = null
-        web.loadUrl(shop.searchUrl(part.query))
+        web.loadUrl(shop.searchUrl(part.query, part.cheapest))
         setButtons(
             "Use this product" to {
                 read { found ->
@@ -422,21 +427,65 @@ class PriceActivity : Activity() {
         col.addView(text("Tap a part to pick a different product.", 13f))
         col.addView(text("Parts: ${Parts.money(t.subtotal)}", 16f), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         col.addView(text("Tax ${trim(rate)}%: ${Parts.money(t.tax)}", 16f))
-        col.addView(text("Total: ${Parts.money(t.total)}", 26f, bold = true, color = brand))
+        col.addView(text("Cost with tax: ${Parts.money(t.total)}", 18f, bold = true))
 
-        val amount = String.format(Locale.US, "%.2f", t.total)
-        val line = "Materials: $describe"
+        // Markup: one line on the invoice for the whole category, cost rounded up plus markup.
+        val category = heading
+        col.addView(text("Markup for $category", 15f, bold = true, color = brand), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        val saved = Parts.markup(this, category)
+        var percent = saved?.percent ?: true
+        val markRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val markField = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            textSize = 18f
+            hint = "0"
+            setText(saved?.let { s -> if (s.amount == Math.floor(s.amount)) s.amount.toLong().toString() else s.amount.toString() } ?: "")
+        }
+        markRow.addView(markField, LinearLayout.LayoutParams(0, -2, 1f))
+        val pct = button("%", filled = false) {}
+        val dol = button("$ added", filled = false) {}
+        markRow.addView(pct, LinearLayout.LayoutParams(dp(70), dp(50)).apply { marginStart = dp(6) })
+        markRow.addView(dol, LinearLayout.LayoutParams(dp(100), dp(50)).apply { marginStart = dp(6) })
+        col.addView(markRow)
+        val priceText = text("", 26f, bold = true, color = brand)
+        val priceNote = text("", 13f)
+        col.addView(priceText)
+        col.addView(priceNote)
+
+        fun markup() = markField.text.toString().toDoubleOrNull()?.let { Parts.Markup(it, percent) }
+        fun sell() = Parts.sellPrice(t.total, markup())
+        fun redraw() {
+            for ((b, on) in listOf(pct to percent, dol to !percent)) {
+                b.background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(if (on) brand else soft) }
+                b.setTextColor(if (on) Color.WHITE else brand)
+            }
+            val (cost, price) = sell()
+            priceText.text = "$category: $$price"
+            priceNote.text = "Cost $$cost (rounded up) + markup ${markup()?.toString() ?: "0"} = $$price. One line on the invoice."
+        }
+        pct.setOnClickListener { percent = true; redraw() }
+        dol.setOnClickListener { percent = false; redraw() }
+        markField.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) = redraw()
+        })
+        redraw()
+
         fun done(action: String) {
-            setResult(RESULT_OK, Intent().putExtra(RESULT_DESCRIPTION, line).putExtra(RESULT_AMOUNT, amount)
-                .putExtra(RESULT_ACTION, action))
+            markup()?.let { Parts.setMarkup(this, category, it) }
+            val (cost, price) = sell()
+            setResult(RESULT_OK, Intent().putExtra(RESULT_DESCRIPTION, category).putExtra(RESULT_AMOUNT, price.toString())
+                .putExtra(RESULT_COST, cost.toString()).putExtra(RESULT_DETAIL, describe).putExtra(RESULT_ACTION, action))
             finish()
         }
         fun add(b: Button) = col.addView(b, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(8) })
         if (intent.getBooleanExtra(EXTRA_FOR_JOB, false)) {
-            add(button("Add as a line on the invoice", filled = true) { done(ACTION_LINE) })
-            add(button("Add to the job's expenses", filled = false) { done(ACTION_EXPENSES) })
+            add(button("Add to the invoice", filled = true) { done(ACTION_LINE) })
+            add(button("Add the cost to the job's expenses", filled = false) { done(ACTION_EXPENSES) })
         } else {
-            add(button("Start an invoice with this", filled = true) { done(ACTION_NEW) })
+            add(button("Create a quote", filled = true) { done(ACTION_QUOTE) })
+            add(button("Start an invoice with this", filled = false) { done(ACTION_NEW) })
         }
         add(button("Pick different products", filled = false) {
             Parts.forget(this, parts.map { it.key }.filterNot { it.startsWith(Parts.FAVORITE) })
@@ -507,6 +556,9 @@ class PriceActivity : Activity() {
         const val RESULT_DESCRIPTION = "description"
         const val RESULT_AMOUNT = "amount"
         const val RESULT_ACTION = "action"
+        const val RESULT_COST = "cost"
+        const val RESULT_DETAIL = "detail"
+        const val ACTION_QUOTE = "quote"
         const val ACTION_LINE = "line"
         const val ACTION_EXPENSES = "expenses"
         const val ACTION_NEW = "new"

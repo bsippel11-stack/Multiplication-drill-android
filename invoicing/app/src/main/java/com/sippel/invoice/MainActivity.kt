@@ -253,6 +253,24 @@ class MainActivity : Activity() {
         row("💲 Parts & prices" to { show({ partsScreen(null) }) },
             "Trips, gas & repairs" to { show({ historyScreen() }) })
 
+        val today = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis
+        val upcoming = store.jobs().filter { it.visitAt >= today }.sortedBy { it.visitAt }
+        if (upcoming.isNotEmpty()) {
+            header("Upcoming jobs")
+            for (j in upcoming.take(30)) {
+                val inv = j.invoice
+                val c = card()
+                c.addView(label("📅 " + java.text.SimpleDateFormat("EEE MMM d, h:mm a", java.util.Locale.US).format(java.util.Date(j.visitAt)), 15f, bold = true)
+                    .apply { setTextColor(brand) })
+                c.addView(label("#${j.shownNumber()}  " + inv.name.ifBlank { "(no name yet)" }, 16f, bold = true))
+                val work = inv.combinedLines().map { it.first }.filter { it.isNotBlank() }.joinToString(", ")
+                val sub = listOf(work, inv.street.trim()).filter { it.isNotBlank() }.joinToString(" · ")
+                if (sub.isNotBlank()) c.addView(label(sub, 14f))
+                c.setOnClickListener { show({ jobScreen(j.id) }) }
+                col.addView(c, lp(top = 6))
+            }
+        }
+
         header("Jobs")
         val jobs = store.jobs()
         if (jobs.isEmpty()) {
@@ -261,7 +279,7 @@ class MainActivity : Activity() {
         for (j in jobs.take(60)) {
             val inv = j.invoice
             val c = card()
-            c.addView(label("#${j.number}  " + inv.name.ifBlank { "(no name yet)" }, 17f, bold = true))
+            c.addView(label("#${j.shownNumber()}  " + inv.name.ifBlank { "(no name yet)" }, 17f, bold = true))
             if (inv.fullAddress().isNotBlank()) c.addView(label(inv.fullAddress(), 14f))
             val status = buildList {
                 add(dateOf(j.created))
@@ -307,12 +325,27 @@ class MainActivity : Activity() {
     private fun jobScreen(id: String) {
         val job = store.job(id) ?: run { goBack(); return }
         var inv = job.invoice
-        page("${if (job.pdfAt > 0) inv.kind else "Job"} #${job.number}")
+        page("${if (job.pdfAt > 0 || inv.kind == Invoice.KINDS[0]) inv.kind else "Job"} #${job.shownNumber()}")
 
         var kind = inv.kind
         var payment = inv.payment
         lateinit var refresh: () -> Unit
         val kindButtons = segmented(Invoice.KINDS, { kind }) { kind = it; refresh() }
+
+        val visitRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        col.addView(visitRow, lp(top = 8))
+        visitRow.addView(label(if (job.visitAt > 0) "📅 Visit: " + java.text.SimpleDateFormat("EEE MMM d, h:mm a", java.util.Locale.US)
+            .format(java.util.Date(job.visitAt)) else "📅 No visit scheduled", 15f, bold = job.visitAt > 0), LinearLayout.LayoutParams(0, -2, 1f))
+        visitRow.addView(button(if (job.visitAt > 0) "Change" else "Schedule visit", filled = false) { scheduleVisit(id) },
+            LinearLayout.LayoutParams(-2, dp(48)))
+        if (job.visitAt > 0) visitRow.addView(button("✕", filled = false) {
+            confirm("Take this visit off Upcoming jobs and the calendar?", "Remove") {
+                leaving?.invoke(); leaving = null
+                store.job(id)?.let { store.put(it.copy(visitAt = 0, updated = System.currentTimeMillis())) }
+                syncCalendar(id)
+                current()
+            }
+        }, LinearLayout.LayoutParams(dp(52), dp(48)))
 
         header("Customer")
         val name = field("Name", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_PERSON_NAME, inv.name)
@@ -343,7 +376,7 @@ class MainActivity : Activity() {
                 .filter { it.isNotEmpty() }.joinToString(", ")
             if (street.text.isBlank()) { toast("Type the street first"); return@button }
             withTrackingPermission {
-                TripService.start(this, id, "#${job.number} ${name.text.toString().trim()}".trim(), address)
+                TripService.start(this, id, "#${job.shownNumber()} ${name.text.toString().trim()}".trim(), address)
                 CaptureActivity.navigate(this, address)
             }
         }, LinearLayout.LayoutParams(0, dp(52), 1.4f))
@@ -454,6 +487,7 @@ class MainActivity : Activity() {
                 val saved = next.copy(updated = System.currentTimeMillis())
                 store.put(saved)
                 if (saved.pdfAt > 0) Sync.schedule(this)
+                if (saved.visitAt > 0) syncCalendar(id)
                 return saved
             }
             return now
@@ -500,7 +534,7 @@ class MainActivity : Activity() {
             make.isEnabled = false
             val at = System.currentTimeMillis()
             try {
-                val saved = save { it.copy(pdfAt = at, pdfName = Pdf.fileName(typed, at, job.number)) }
+                val saved = save { it.copy(pdfAt = at, pdfName = Pdf.fileName(typed, at, it.copy(invoice = typed).shownNumber())) }
                 val uri = makePdf(saved)
                 val done = saved.copy(pdfUri = uri.toString())
                 store.put(done)
@@ -520,6 +554,7 @@ class MainActivity : Activity() {
         col.addView(button("Delete this job", filled = false) {
             confirm("Delete this job${if (job.uploaded > 0) " (and its row in the Google Sheet)" else ""}?", "Delete") {
                 leaving = null
+                store.job(id)?.eventId?.let { JobCalendar.delete(this, it) }
                 store.deleteJob(id)
                 Sync.pdfFile(this, id).delete()
                 Sync.schedule(this)
@@ -581,7 +616,8 @@ class MainActivity : Activity() {
         }
         search.addTextChangedListener(watcher { draw() })
         draw()
-        col.addView(button("+ Add a part", filled = false) { price(intent(PriceActivity.MODE_NEW)) }, lp(top = 8))
+        col.addView(button("🔎 Find a new part", filled = false) { price(intent(PriceActivity.MODE_NEW)) }, lp(top = 8))
+        col.addView(label("Say it plainly, e.g. \"cheapest Kohler toilet at Home Depot\". You tap the one you want; it joins My parts.", 13f))
         col.addView(label("Tap a part to get today's price. Press and hold to remove it.", 13f))
     }
 
@@ -590,10 +626,17 @@ class MainActivity : Activity() {
         val desc = data.getStringExtra(PriceActivity.RESULT_DESCRIPTION) ?: return
         val amount = data.getStringExtra(PriceActivity.RESULT_AMOUNT) ?: return
         val action = data.getStringExtra(PriceActivity.RESULT_ACTION)
+        val cost = data.getStringExtra(PriceActivity.RESULT_COST) ?: amount
+        val detail = data.getStringExtra(PriceActivity.RESULT_DETAIL).orEmpty()
         val id = priceJob
+        val items = listOf(Item(desc, amount)) + List(Invoice.MIN_ITEMS - 1) { Item() }
+        if (action == PriceActivity.ACTION_QUOTE) {
+            startQuote(Invoice(kind = Invoice.KINDS[0], items = items, expenses = cost,
+                notes = detail.takeIf { !it.equals(desc, true) }.orEmpty()))
+            return
+        }
         if (action == PriceActivity.ACTION_NEW || id == null) {
-            val items = listOf(Item(desc, amount)) + List(Invoice.MIN_ITEMS - 1) { Item() }
-            val j = store.create(Job(invoice = Invoice(items = items)))
+            val j = store.create(Job(invoice = Invoice(items = items, expenses = cost)))
             show({ jobScreen(j.id) })
             return
         }
@@ -603,11 +646,11 @@ class MainActivity : Activity() {
         val next = if (action == PriceActivity.ACTION_EXPENSES) {
             val old = inv.expenses.trim()
             val n = old.removePrefix("$").replace(",", "").toDoubleOrNull()
-            val a = amount.toDouble()
+            val a = cost.toDouble()
             inv.copy(expenses = when {
-                old.isEmpty() -> amount
-                n != null -> String.format(java.util.Locale.US, "%.2f", n + a)
-                else -> "$old + $$amount"
+                old.isEmpty() -> cost
+                n != null -> Invoice.plain(java.math.BigDecimal.valueOf(n + a))
+                else -> "$old + $$cost"
             })
         } else {
             val items = inv.items.toMutableList()
@@ -619,16 +662,82 @@ class MainActivity : Activity() {
         if (job.pdfAt > 0) Sync.schedule(this)
         leaving = null
         goBack()
-        toast(if (action == PriceActivity.ACTION_EXPENSES) "Added $$amount to expenses" else "Added the line: $$amount")
+        toast(if (action == PriceActivity.ACTION_EXPENSES) "Added $$cost to expenses" else "Added $desc: $$amount")
     }
 
     private var priceJob: String? = null
 
     /**
+     * A quote from a price check: pick the customer (or a new one), then when you're going out;
+     * it's put in Upcoming jobs and your calendar.
+     */
+    private fun startQuote(draft: Invoice) {
+        fun make(who: Invoice?) {
+            val inv = if (who == null) draft else draft.copy(name = who.name, phone = who.phone, street = who.street,
+                city = who.city, state = who.state, zip = who.zip)
+            val j = store.create(Job(invoice = inv))
+            show({ jobScreen(j.id) })
+            scheduleVisit(j.id)
+        }
+        pickCustomer("", newCustomer = { make(null) }) { make(it) }
+    }
+
+    /** Asks the day and time of the visit, saves it and puts it in the calendar. */
+    private fun scheduleVisit(id: String) {
+        leaving?.invoke()
+        val job = store.job(id) ?: return
+        val cal = Calendar.getInstance().apply {
+            if (job.visitAt > 0) timeInMillis = job.visitAt
+            else { add(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 9); set(Calendar.MINUTE, 0) }
+        }
+        DatePickerDialog(this, { _, y, m, d ->
+            android.app.TimePickerDialog(this, { _, h, min ->
+                cal.set(y, m, d, h, min, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                store.job(id)?.let { store.put(it.copy(visitAt = cal.timeInMillis, updated = System.currentTimeMillis())) }
+                if (store.job(id)?.pdfAt ?: 0 > 0) Sync.schedule(this)
+                syncCalendar(id, ask = true)
+                leaving?.invoke(); leaving = null; current()
+            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), false).apply { setTitle("What time?") }.show()
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).apply { setTitle("Visit day") }.show()
+    }
+
+    /**
+     * Puts the job's visit in the calendar named in Settings, or updates it (address, work, total
+     * as they are now). [ask]: ask for calendar permission and say how it went.
+     */
+    private fun syncCalendar(id: String, ask: Boolean = false) {
+        if (!JobCalendar.allowed(this)) {
+            if (ask) {
+                afterPermissions = { if (JobCalendar.allowed(this)) syncCalendar(id, true) else toast("Calendar not allowed, so it's only in Upcoming jobs.") }
+                requestPermissions(JobCalendar.PERMISSIONS, REQ_PERMS)
+            }
+            return
+        }
+        val name = settings.calendarName
+        val minutes = settings.visitMinutes
+        io.execute {
+            val job = store.job(id) ?: return@execute
+            if (job.visitAt <= 0) {
+                if (job.eventId > 0) { JobCalendar.delete(this, job.eventId); store.job(id)?.let { store.put(it.copy(eventId = 0)) } }
+                return@execute
+            }
+            val cal = JobCalendar.find(this, name)
+            if (cal == null) {
+                if (ask) main.post { toast("No calendar called \"$name\" on this phone. Pick it in Settings › Visits.") }
+                return@execute
+            }
+            val eid = JobCalendar.save(this, cal, job, minutes)
+            if (eid != job.eventId) store.job(id)?.let { store.put(it.copy(eventId = eid)) }
+            if (ask) main.post { toast(if (eid > 0) "📅 In your ${cal.name} calendar" else "Couldn't add it to the calendar") }
+        }
+    }
+
+    /**
      * Past customers from the job history: the one nearest to where you are first (if within a
      * mile), then everyone A to Z, with a search box.
      */
-    private fun pickCustomer(currentJob: String, then: (Invoice) -> Unit) {
+    private fun pickCustomer(currentJob: String, newCustomer: (() -> Unit)? = null, then: (Invoice) -> Unit) {
         data class Customer(val inv: Invoice, val lat: Double, val lon: Double)
         val customers = store.jobs().filter { it.id != currentJob && it.invoice.name.isNotBlank() }
             .groupBy { it.invoice.name.trim().lowercase() }
@@ -645,7 +754,10 @@ class MainActivity : Activity() {
                 fromJobs + store.customers().filter { it.key !in have }.map { Customer(it.invoice(), it.lat, it.lon) }
             }
             .sortedBy { it.inv.name.trim().lowercase() }
-        if (customers.isEmpty()) { toast("No past customers yet. They show up here after their first job, or import them in Settings."); return }
+        if (customers.isEmpty()) {
+            if (newCustomer != null) newCustomer() else toast("No past customers yet. They show up here after their first job, or import them in Settings.")
+            return
+        }
         // Look up map positions of older jobs for next time.
         io.execute { runCatching { CaptureActivity.locatePastJobs(this) } }
 
@@ -692,7 +804,8 @@ class MainActivity : Activity() {
         }
         search.addTextChangedListener(watcher { draw() })
         draw()
-        dialog = AlertDialog.Builder(this).setTitle("Past customers").setView(box)
+        dialog = AlertDialog.Builder(this).setTitle(if (newCustomer != null) "Quote for who?" else "Past customers").setView(box)
+            .apply { if (newCustomer != null) setPositiveButton("+ New customer") { _, _ -> newCustomer() } }
             .setNegativeButton("Cancel", null).show()
     }
 
@@ -726,7 +839,7 @@ class MainActivity : Activity() {
         val logo = BitmapFactory.decodeResource(resources, R.drawable.logo)
         val file = Sync.pdfFile(this, job.id)
         file.parentFile?.mkdirs()
-        file.outputStream().use { Pdf.write(it, job.invoice, job.number, job.pdfAt, settings.payableTo, settings.payableAddress, logo) }
+        file.outputStream().use { Pdf.write(it, job.invoice, job.shownNumber(), job.pdfAt, settings.payableTo, settings.payableAddress, logo) }
         // Replace the earlier copy rather than piling up "(1)" files.
         if (job.pdfUri.isNotEmpty()) runCatching { contentResolver.delete(Uri.parse(job.pdfUri), null, null) }
         val values = ContentValues().apply {
@@ -991,6 +1104,38 @@ class MainActivity : Activity() {
             }
         }, lp(top = 4))
 
+        header("Visits (Upcoming jobs and your calendar)")
+        col.addView(label("Google Calendar to put visits in", 13f))
+        val calName = field("Calendar name", InputType.TYPE_TEXT_FLAG_CAP_WORDS, settings.calendarName)
+        val calStatus = label("", 13f)
+        col.addView(calStatus)
+        fun checkCal() {
+            if (!JobCalendar.allowed(this)) { calStatus.text = "Calendar access is off: tap Pick calendar to allow it."; return }
+            val found = JobCalendar.find(this, calName.text.toString())
+            calStatus.text = if (found != null) "✓ Found \"${found.name}\" (${found.account})"
+            else "✗ No calendar called \"${calName.text.toString().trim()}\" on this phone. Tap Pick calendar."
+        }
+        checkCal()
+        calName.addTextChangedListener(watcher { checkCal() })
+        col.addView(button("Pick calendar", filled = false) {
+            fun pick() {
+                val cals = JobCalendar.calendars(this)
+                if (cals.isEmpty()) { toast("No calendars you can add to. Is your Google account synced on this phone?"); return }
+                AlertDialog.Builder(this).setTitle("Put visits in")
+                    .setItems(cals.map { "${it.name}  (${it.account})" }.toTypedArray()) { _, i ->
+                        calName.setText(cals[i].name); settings.calendarName = cals[i].name; checkCal()
+                    }.setNegativeButton("Cancel", null).show()
+            }
+            if (JobCalendar.allowed(this)) pick() else {
+                afterPermissions = { if (JobCalendar.allowed(this)) pick() else checkCal() }
+                requestPermissions(JobCalendar.PERMISSIONS, REQ_PERMS)
+            }
+        }, lp(top = 4))
+        col.addView(label("Visit length (minutes)", 13f), lp(top = 6))
+        val visitLen = field("Minutes", InputType.TYPE_CLASS_NUMBER, settings.visitMinutes.toString())
+        col.addView(label("Each visit's event has the address, the work, the quote/invoice number and the phone, with a reminder an hour before. " +
+            "It's updated when you change the job.", 13f))
+
         header("Knowing who texted an address")
         val perms = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(perms)
@@ -1055,6 +1200,8 @@ class MainActivity : Activity() {
             settings.sheetUrl = url.text.toString()
             settings.oldSheetUrl = oldUrl.text.toString()
             Parts.taxRate(tax.text.toString())?.let { settings.taxRate = it.toString() }
+            settings.calendarName = calName.text.toString()
+            visitLen.text.toString().toIntOrNull()?.let { settings.visitMinutes = it }
             settings.standardItems = items.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }
                 .ifEmpty { Settings.STANDARD_ITEMS }
             Sync.schedule(this)

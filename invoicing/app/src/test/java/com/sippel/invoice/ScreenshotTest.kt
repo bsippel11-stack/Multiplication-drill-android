@@ -24,7 +24,8 @@ class ScreenshotTest {
         val store = Store.get(app)
         val job = Job(invoice = Invoice(name = "Tim Sughroue", phone = "847-555-0100", street = "431 Mahogany Drive",
             city = "Algonquin", state = "IL", zip = "60102", mileage = "23.4", paid = true,
-            items = listOf(Item("Toilet install", "450"), Item("Toilet install", "350"), Item(), Item())), pdfAt = 1, pdfName = "x.pdf")
+            items = listOf(Item("Toilet install", "450"), Item("Toilet install", "350"), Item(), Item())), pdfAt = 1, pdfName = "x.pdf",
+            visitAt = System.currentTimeMillis() + 86_400_000L)
         store.put(job)
         store.put(Job(invoice = Invoice(name = "Mary Jones", street = "12 Main St", city = "Cary")))
         store.put(Trip(jobId = job.id, label = "Tim Sughroue", address = "431 Mahogany Drive", miles = 23.4, end = System.currentTimeMillis()))

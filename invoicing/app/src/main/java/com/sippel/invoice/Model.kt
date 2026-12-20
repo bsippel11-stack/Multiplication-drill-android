@@ -151,23 +151,29 @@ data class Job(
     val lon: Double = 0.0,
     override val updated: Long = System.currentTimeMillis(),
     override val uploaded: Long = 0,
+    /** When you're going out to it (0 = not scheduled), and its event in the calendar (0 = none). */
+    val visitAt: Long = 0,
+    val eventId: Long = 0,
 ) : Record {
-    /** "#1001 Tim Sughroue" */
-    fun title(): String = listOfNotNull(number.takeIf { it.isNotEmpty() }?.let { "#$it" }, invoice.name.trim().ifEmpty { null })
+    /** The number as printed: a quote's has a Q in front ("Q12202026-01"), an invoice's doesn't. */
+    fun shownNumber(): String = if (number.isNotEmpty() && invoice.kind == Invoice.KINDS[0]) "Q$number" else number
+
+    /** "#12202026-01 Tim Sughroue" */
+    fun title(): String = listOfNotNull(shownNumber().takeIf { it.isNotEmpty() }?.let { "#$it" }, invoice.name.trim().ifEmpty { null })
         .joinToString(" ").ifEmpty { "New job" }
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("created", created).put("number", number)
         .put("invoice", invoice.toJson()).put("pdfAt", pdfAt).put("pdfName", pdfName)
         .put("pdfUri", pdfUri).put("driveLink", driveLink).put("milesFromTrips", milesFromTrips)
         .put("lat", lat).put("lon", lon)
-        .put("updated", updated).put("uploaded", uploaded)
+        .put("updated", updated).put("uploaded", uploaded).put("visitAt", visitAt).put("eventId", eventId)
 
     companion object {
         fun fromJson(o: JSONObject) = Job(
             o.getString("id"), o.optLong("created"), o.optString("number"), Invoice.fromJson(o.optJSONObject("invoice") ?: JSONObject()),
             o.optLong("pdfAt"), o.optString("pdfName"), o.optString("pdfUri"), o.optString("driveLink"),
             o.optBoolean("milesFromTrips", true), o.optDouble("lat", 0.0), o.optDouble("lon", 0.0),
-            o.optLong("updated"), o.optLong("uploaded"),
+            o.optLong("updated"), o.optLong("uploaded"), o.optLong("visitAt"), o.optLong("eventId"),
         )
     }
 }

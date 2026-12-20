@@ -195,6 +195,14 @@ class Settings(context: Context) {
     var taxRate: String
         get() = p.getString("taxRate", "") ?: ""
         set(v) = p.edit().putString("taxRate", v.trim()).apply()
+    /** The Google Calendar visits go in. */
+    var calendarName: String
+        get() = p.getString("calendarName", null)?.takeIf { it.isNotBlank() } ?: "Brachaett"
+        set(v) = p.edit().putString("calendarName", v.trim()).apply()
+    /** How long a visit is in the calendar. */
+    var visitMinutes: Int
+        get() = p.getInt("visitMinutes", 60)
+        set(v) = p.edit().putInt("visitMinutes", v.coerceIn(15, 600)).apply()
     var lastSync: String
         get() = p.getString("lastSync", "") ?: ""
         set(v) = p.edit().putString("lastSync", v).apply()

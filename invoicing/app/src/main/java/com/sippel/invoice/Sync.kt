@@ -122,7 +122,8 @@ object Sync {
                     o.put("tab", "Invoices").put("values", JSONObject()
                         .put("Date", dateOf(r.pdfAt))
                         // The ' keeps the sheet from turning it into a number.
-                        .put("Number", "'" + r.number)
+                        .put("Number", "'" + r.shownNumber())
+                        .put("Visit", if (r.visitAt > 0) "${dateOf(r.visitAt)} ${timeOf(r.visitAt)}" else "")
                         .put("Type", inv.kind)
                         .put("Customer", inv.name.trim())
                         .put("Phone", inv.phone.trim())

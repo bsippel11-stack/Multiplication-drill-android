@@ -34,3 +34,19 @@ wait for internet (WorkManager), even with the app closed. The app no longer use
 
 Build: `./gradlew testDebugUnitTest assembleDebug` (needs `local.properties` with `sdk.dir`).
 Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/screenshots` by the tests.
+
+## Parts & prices, quotes and visits (v2.14)
+
+- **Parts & prices** (home, or 💲 on a job): Water heater (Rheem → Home Depot, Bradford White → Ferguson;
+  size, gas/electric, venting), Garbage disposal (InSinkErator, Home Depot), Sump pump (Zoeller, Ferguson).
+  Fittings are added automatically: water heater = 2 × 3/4" ProPress dielectric + 5 ft 3/4" copper;
+  sump pump = 10 ft 1-1/2" PVC + male threaded adapter + quiet check valve.
+- Each product is picked once from the store's search; after that its page is opened in the background
+  (in-app WebView, no login) and the price read from the page. Sales tax: McHenry County 7.0% by default.
+- Markup per category (% or $ added), remembered. The invoice gets one line per category: cost with tax
+  rounded up to the dollar, plus markup.
+- **Create a quote**: pick a past customer or a new one; numbered Q + the invoice number (Q12202026-01).
+  Then pick the visit day and time: it shows in **Upcoming jobs** and goes in the Google Calendar named in
+  Settings (default "Brachaett"), with the address, work, number and phone, kept up to date.
+- **Find a new part**: "cheapest Kohler toilet at Home Depot" opens that search sorted by price; tap the one
+  you want and it joins My parts (searchable).
