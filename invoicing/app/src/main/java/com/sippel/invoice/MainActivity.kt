@@ -246,7 +246,7 @@ class MainActivity : Activity() {
             }
         }
         row("+ New invoice" to {
-            val j = Job(); store.put(j); show({ jobScreen(j.id) })
+            val j = store.create(Job()); show({ jobScreen(j.id) })
         }, "🚗 Start a trip" to { startErrand() })
         row("⛽ Log gas" to { show({ logScreen(LogKind.GAS, null) }) },
             "🔧 Car repair" to { show({ logScreen(LogKind.REPAIR, null) }) })
@@ -260,7 +260,7 @@ class MainActivity : Activity() {
         for (j in jobs.take(60)) {
             val inv = j.invoice
             val c = card()
-            c.addView(label(inv.name.ifBlank { "(no name yet)" }, 17f, bold = true))
+            c.addView(label("#${j.number}  " + inv.name.ifBlank { "(no name yet)" }, 17f, bold = true))
             if (inv.fullAddress().isNotBlank()) c.addView(label(inv.fullAddress(), 14f))
             val status = buildList {
                 add(dateOf(j.created))
@@ -306,7 +306,7 @@ class MainActivity : Activity() {
     private fun jobScreen(id: String) {
         val job = store.job(id) ?: run { goBack(); return }
         var inv = job.invoice
-        page(if (job.pdfAt > 0) inv.kind else "Job")
+        page("${if (job.pdfAt > 0) inv.kind else "Job"} #${job.number}")
 
         var kind = inv.kind
         var payment = inv.payment
@@ -342,7 +342,7 @@ class MainActivity : Activity() {
                 .filter { it.isNotEmpty() }.joinToString(", ")
             if (street.text.isBlank()) { toast("Type the street first"); return@button }
             withTrackingPermission {
-                TripService.start(this, id, name.text.toString().ifBlank { "Job" }, address)
+                TripService.start(this, id, "#${job.number} ${name.text.toString().trim()}".trim(), address)
                 CaptureActivity.navigate(this, address)
             }
         }, LinearLayout.LayoutParams(0, dp(52), 1.4f))
@@ -498,7 +498,7 @@ class MainActivity : Activity() {
             make.isEnabled = false
             val at = System.currentTimeMillis()
             try {
-                val saved = save { it.copy(pdfAt = at, pdfName = Pdf.fileName(typed, at)) }
+                val saved = save { it.copy(pdfAt = at, pdfName = Pdf.fileName(typed, at, job.number)) }
                 val uri = makePdf(saved)
                 val done = saved.copy(pdfUri = uri.toString())
                 store.put(done)
@@ -625,7 +625,7 @@ class MainActivity : Activity() {
         val logo = BitmapFactory.decodeResource(resources, R.drawable.logo)
         val file = Sync.pdfFile(this, job.id)
         file.parentFile?.mkdirs()
-        file.outputStream().use { Pdf.write(it, job.invoice, settings.payableTo, settings.payableAddress, logo) }
+        file.outputStream().use { Pdf.write(it, job.invoice, job.number, job.pdfAt, settings.payableTo, settings.payableAddress, logo) }
         // Replace the earlier copy rather than piling up "(1)" files.
         if (job.pdfUri.isNotEmpty()) runCatching { contentResolver.delete(Uri.parse(job.pdfUri), null, null) }
         val values = ContentValues().apply {
@@ -781,6 +781,8 @@ class MainActivity : Activity() {
         header("On every invoice")
         val payable = field("Make checks payable to", InputType.TYPE_TEXT_FLAG_CAP_WORDS, settings.payableTo)
         val address = field("Address", InputType.TYPE_TEXT_FLAG_CAP_WORDS, settings.payableAddress)
+        col.addView(label("Next invoice number (to carry on from your old numbers)", 13f), lp(top = 6))
+        val nextNumber = field("Next invoice number", InputType.TYPE_CLASS_NUMBER, store.nextNumber().toString())
 
         header("Standard items (one per line)")
         val items = field("Items", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
@@ -881,6 +883,7 @@ class MainActivity : Activity() {
 
         leaving = {
             settings.payableTo = payable.text.toString().trim().ifEmpty { settings.payableTo }
+            nextNumber.text.toString().toIntOrNull()?.takeIf { it != store.nextNumber() }?.let(store::setNextNumber)
             settings.payableAddress = address.text.toString().trim().ifEmpty { settings.payableAddress }
             settings.sheetUrl = url.text.toString()
             settings.standardItems = items.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }

@@ -29,19 +29,19 @@ object Pdf {
     private const val ROW = 28.35f
     private const val GRAY = 0xFFEEEEEE.toInt()
 
-    /** "01.07.26_Tim_Sughroue_Invoice.pdf" */
-    fun fileName(inv: Invoice, at: Long): String {
+    /** "01.07.26_Tim_Sughroue_Invoice_1001.pdf" */
+    fun fileName(inv: Invoice, at: Long, number: Int): String {
         val date = SimpleDateFormat("MM.dd.yy", Locale.US).format(Date(at))
         val who = inv.name.trim().replace(Regex("[^A-Za-z0-9 .'-]"), "").trim()
             .split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString("_").ifEmpty { "Customer" }
-        return "${date}_${who}_${inv.kind}.pdf"
+        return "${date}_${who}_${inv.kind}" + (if (number > 0) "_$number" else "") + ".pdf"
     }
 
-    fun write(out: OutputStream, inv: Invoice, payableTo: String, payableAddress: String, logo: Bitmap?) {
+    fun write(out: OutputStream, inv: Invoice, number: Int, at: Long, payableTo: String, payableAddress: String, logo: Bitmap?) {
         val doc = PdfDocument()
         try {
             val page = doc.startPage(PdfDocument.PageInfo.Builder(WIDTH, HEIGHT, 1).create())
-            draw(page.canvas, inv, payableTo, payableAddress, logo)
+            draw(page.canvas, inv, number, at, payableTo, payableAddress, logo)
             doc.finishPage(page)
             doc.writeTo(out)
         } finally {
@@ -50,7 +50,7 @@ object Pdf {
     }
 
     /** Draws one page in PDF points (1/72 inch). Also used to preview and test. */
-    fun draw(c: Canvas, inv: Invoice, payableTo: String, payableAddress: String, logo: Bitmap?) {
+    fun draw(c: Canvas, inv: Invoice, number: Int, at: Long, payableTo: String, payableAddress: String, logo: Bitmap?) {
         c.drawColor(Color.WHITE)
         val roman = paint(12f, false)
         val bold = paint(12f, true)
@@ -63,6 +63,15 @@ object Pdf {
 
         // "Invoice for:" with right-aligned labels.
         c.drawText("${inv.kind} for:", 79.2f, 212.0f, bold)
+        // Number and date on the right, level with the customer block.
+        val infoLabel = 452f
+        if (number > 0) {
+            val l = "${inv.kind} #:"
+            c.drawText(l, infoLabel - bold.measureText(l), 212.0f, bold)
+            c.drawText(number.toString(), infoLabel + 6f, 212.0f, bold)
+        }
+        c.drawText("Date:", infoLabel - roman.measureText("Date:"), 231.8f, roman)
+        c.drawText(SimpleDateFormat("MM/dd/yyyy", Locale.US).format(Date(at)), infoLabel + 6f, 231.8f, roman)
         val labelRight = 142.2f
         val rows = listOf(
             "Name:" to inv.name.trim(),
@@ -72,7 +81,8 @@ object Pdf {
         rows.forEachIndexed { i, (label, value) ->
             val y = 231.8f + i * 19.85f
             c.drawText(label, labelRight - roman.measureText(label), y, roman)
-            c.drawText(fit(value, RIGHT - 150.2f, roman), 150.2f, y, roman)
+            // The first two rows share the line with the number and date.
+            c.drawText(fit(value, (if (i < 1) 380f else RIGHT) - 150.2f, roman), 150.2f, y, roman)
         }
         line(c, 283.5f)
 

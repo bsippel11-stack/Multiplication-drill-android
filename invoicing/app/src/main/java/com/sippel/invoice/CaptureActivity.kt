@@ -70,9 +70,10 @@ class CaptureActivity : Activity() {
     private fun start(lead: Lead, raw: String) {
         val store = Store.get(this)
         // Tapping the same address again the same day reuses the job instead of making another.
+        // A second tap within a few minutes (before any PDF) is the same job; otherwise it's a new one.
         val recent = store.jobs().firstOrNull {
             lead.hasAddress() && TextParse.sameStreet(it.invoice.street, lead.street) &&
-                System.currentTimeMillis() - it.created < 12 * 3600_000L
+                it.pdfAt == 0L && System.currentTimeMillis() - it.created < 10 * 60_000L
         }
         // Tapped again: keep the job, but fill in anything it was missing.
         val job = recent?.let { j ->
@@ -85,7 +86,7 @@ class CaptureActivity : Activity() {
         } ?: Job(invoice = Invoice(
             name = lead.name, phone = lead.phone, street = lead.street,
             city = lead.city, state = lead.state, zip = lead.zip,
-        ), lat = lead.lat, lon = lead.lon).also(store::put)
+        ), lat = lead.lat, lon = lead.lon).let(store::create)
 
         val destination = lead.address().ifBlank { raw }
         if (!lead.hasAddress() && raw.none { it.isDigit() }) {
@@ -94,7 +95,7 @@ class CaptureActivity : Activity() {
             finish()
             return
         }
-        val who = job.invoice.name.ifBlank { "New job" }
+        val who = job.title()
         if (TripService.canTrack(this)) {
             TripService.start(this, job.id, who, destination)
             Toast.makeText(this, "$who: counting miles until you're home", Toast.LENGTH_LONG).show()
