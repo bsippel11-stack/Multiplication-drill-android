@@ -2,6 +2,7 @@ package com.sippel.invoice
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -69,25 +70,41 @@ class CaptureActivity : Activity() {
 
     private fun start(lead: Lead, raw: String) {
         val store = Store.get(this)
-        // Tapping the same address again the same day reuses the job instead of making another.
-        // A second tap within a few minutes (before any PDF) is the same job; otherwise it's a new one.
+        // The same address tapped again within a few minutes: ask before making another invoice.
         val recent = store.jobs().firstOrNull {
             lead.hasAddress() && TextParse.sameStreet(it.invoice.street, lead.street) &&
-                it.pdfAt == 0L && System.currentTimeMillis() - it.created < 10 * 60_000L
+                System.currentTimeMillis() - it.created < 10 * 60_000L
         }
-        // Tapped again: keep the job, but fill in anything it was missing.
-        val job = recent?.let { j ->
-            val i = j.invoice
-            val filled = i.copy(name = i.name.ifBlank { lead.name }, phone = i.phone.ifBlank { lead.phone },
-                city = i.city.ifBlank { lead.city }, state = i.state.ifBlank { lead.state }, zip = i.zip.ifBlank { lead.zip })
-            val located = if (j.lat == 0.0 && lead.lat != 0.0) j.copy(lat = lead.lat, lon = lead.lon) else j
-            if (filled != i) located.copy(invoice = filled, updated = System.currentTimeMillis()).also(store::put)
-            else located.also { if (it != j) store.put(it) }
-        } ?: Job(invoice = Invoice(
-            name = lead.name, phone = lead.phone, street = lead.street,
-            city = lead.city, state = lead.state, zip = lead.zip,
-        ), lat = lead.lat, lon = lead.lon).let(store::create)
+        if (recent == null) { go(newJob(store, lead), lead, raw); return }
+        val who = recent.invoice.name.ifBlank { recent.invoice.street }
+        AlertDialog.Builder(this)
+            .setTitle("Invoice already started")
+            .setMessage("You started invoice #${recent.number} for $who at ${timeOf(recent.created)}. " +
+                "Would you like to continue with that invoice or start a new one?")
+            .setPositiveButton("Continue existing") { _, _ -> go(fill(store, recent, lead), lead, raw) }
+            .setNegativeButton("Start new invoice") { _, _ -> go(newJob(store, lead), lead, raw) }
+            .setNeutralButton("Cancel") { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .show()
+    }
 
+    private fun newJob(store: Store, lead: Lead): Job = Job(invoice = Invoice(
+        name = lead.name, phone = lead.phone, street = lead.street,
+        city = lead.city, state = lead.state, zip = lead.zip,
+    ), lat = lead.lat, lon = lead.lon).let(store::create)
+
+    /** Keeps the existing job, filling in anything it was missing. */
+    private fun fill(store: Store, j: Job, lead: Lead): Job {
+        val i = j.invoice
+        val filled = i.copy(name = i.name.ifBlank { lead.name }, phone = i.phone.ifBlank { lead.phone },
+            city = i.city.ifBlank { lead.city }, state = i.state.ifBlank { lead.state }, zip = i.zip.ifBlank { lead.zip })
+        val located = if (j.lat == 0.0 && lead.lat != 0.0) j.copy(lat = lead.lat, lon = lead.lon) else j
+        return if (filled != i) located.copy(invoice = filled, updated = System.currentTimeMillis()).also(store::put)
+        else located.also { if (it != j) store.put(it) }
+    }
+
+    /** Starts counting miles for the job and navigation to it. */
+    private fun go(job: Job, lead: Lead, raw: String) {
         val destination = lead.address().ifBlank { raw }
         if (!lead.hasAddress() && raw.none { it.isDigit() }) {
             // No address to drive to: just open the job to fill in.
@@ -96,11 +113,14 @@ class CaptureActivity : Activity() {
             return
         }
         val who = job.title()
-        if (TripService.canTrack(this)) {
-            TripService.start(this, job.id, who, destination)
-            Toast.makeText(this, "$who: counting miles until you're home", Toast.LENGTH_LONG).show()
-        } else {
-            Toast.makeText(this, "$who saved. Allow location to count miles.", Toast.LENGTH_LONG).show()
+        val tracking = TripService.load(this)?.first?.jobId == job.id
+        when {
+            tracking -> Toast.makeText(this, "$who: still counting miles", Toast.LENGTH_LONG).show()
+            TripService.canTrack(this) -> {
+                TripService.start(this, job.id, who, destination)
+                Toast.makeText(this, "$who: counting miles until you're home", Toast.LENGTH_LONG).show()
+            }
+            else -> Toast.makeText(this, "$who saved. Allow location to count miles.", Toast.LENGTH_LONG).show()
         }
         navigate(this, destination)
         finish()
