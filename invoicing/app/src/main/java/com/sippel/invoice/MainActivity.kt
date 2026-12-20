@@ -266,7 +266,7 @@ class MainActivity : Activity() {
                 val work = inv.combinedLines().map { it.first }.filter { it.isNotBlank() }.joinToString(", ")
                 val sub = listOf(work, inv.street.trim()).filter { it.isNotBlank() }.joinToString(" · ")
                 if (sub.isNotBlank()) c.addView(label(sub, 14f))
-                c.setOnClickListener { show({ jobScreen(j.id) }) }
+                c.setOnClickListener { openUpcoming(j.id) }
                 col.addView(c, lp(top = 6))
             }
         }
@@ -439,6 +439,8 @@ class MainActivity : Activity() {
         col.addView(total)
         col.addView(totalNote)
 
+        // Payment only shows on an invoice, so a quote can't go out marked paid by accident.
+        val payFrom = col.childCount
         header("Payment")
         val payButtons = segmented(Invoice.PAYMENTS, { payment }) { payment = it; refresh() }
         val paid = Switch(this).apply {
@@ -447,6 +449,8 @@ class MainActivity : Activity() {
             isChecked = inv.paid
         }
         col.addView(paid, lp(top = 8))
+        val payTo = col.childCount
+        val jobCol = col
 
         header("Notes (printed on the PDF)")
         val notes = field("Notes", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE, inv.notes).apply {
@@ -472,7 +476,7 @@ class MainActivity : Activity() {
             items = descs.indices.map { Item(descs[it].text.toString(), amts[it].text.toString()) }
                 .let { l -> l.filter { !it.isBlank() }.let { f -> f + List((Invoice.MIN_ITEMS - f.size).coerceAtLeast(0)) { Item() } } },
             total = total.text.toString(), expenses = expenses.text.toString(),
-            mileage = mileage.text.toString(), paid = paid.isChecked,
+            mileage = mileage.text.toString(), paid = paid.isChecked && kind != Invoice.KINDS[0],
         )
 
         /** Saves if anything changed; returns the saved job. */
@@ -501,6 +505,7 @@ class MainActivity : Activity() {
 
         refresh = {
             for (b in kindButtons) style(b, b.tag == kind)
+            for (i in payFrom until payTo) jobCol.getChildAt(i).visibility = if (kind == Invoice.KINDS[0]) View.GONE else View.VISIBLE
             for (b in payButtons) style(b, b.tag == payment)
             val now = read()
             val sum = Invoice.plain(now.itemsTotal())
@@ -572,6 +577,16 @@ class MainActivity : Activity() {
         }, lp(top = 32))
 
         leaving = { save() }
+    }
+
+    /** An upcoming job opened from home: you're there to do the work, so a quote becomes the invoice. */
+    private fun openUpcoming(id: String) {
+        val j = store.job(id) ?: return
+        if (j.invoice.kind == Invoice.KINDS[0]) {
+            store.put(j.copy(invoice = j.invoice.copy(kind = Invoice.KINDS[1]), updated = System.currentTimeMillis()))
+            toast("Now an invoice (#${store.job(id)?.shownNumber()}). Tap Quote at the top to change it back.")
+        }
+        show({ jobScreen(id) })
     }
 
     /**

@@ -106,7 +106,7 @@ object Pdf {
         fill(c, AMOUNT_BOX, end, RIGHT, end + ROW, GRAY)
         c.drawText("Total:", AMOUNT_BOX - 3.5f - bold.measureText("Total:"), end + 17.7f, bold)
         c.drawText(Invoice.dollars(inv.totalValue()), AMOUNT_X, end + 17.7f, bold)
-        if (inv.paid) {
+        if (inv.paid && inv.kind != Invoice.KINDS[0]) {
             val stamp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = 20f
                 color = Color.rgb(46, 125, 50)
