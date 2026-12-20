@@ -61,3 +61,7 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
   Uses the official Anthropic Java SDK; the build shrinks it with R8 using the SDK's own rules.
 - **Visit conflicts**: picking a visit time lists what's already booked that day (all your calendars plus the
   app's Upcoming jobs), and warns if the time overlaps. It's only a warning: "Keep this time" double-books.
+
+## v2.23: service call and customer calendar invite
+- Making a quote PDF without a service call line asks "Add a service call to the quote?" (filled in with the last price charged; "Service call" is also on the ▾ standard items list).
+- Sending a quote (or invoice) with a visit still to come attaches a plain calendar invite (.ics: time, address, quote number, no prices) and says the time in the message.

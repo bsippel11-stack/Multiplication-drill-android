@@ -70,4 +70,18 @@ class QuoteTest {
         val d = JobCalendar.conflicts(listOf(a, b, me), "me", nine + 2 * hour, 60, cal)
         assertEquals(listOf("Jones visit", "Dentist"), d.map { it.title })
     }
+
+    @Test fun customerInviteIsPlain() {
+        val visit = 1_800_000_000_000L // 2027-01-15 08:00 UTC
+        val j = Job(id = "abc", number = "01152027-01", visitAt = visit, invoice = Invoice(kind = Invoice.KINDS[0],
+            name = "Smith", street = "1 Main St", city = "Crystal Lake", state = "IL", zip = "60014",
+            items = listOf(Item("Water heater", "1500"), Item("Service call", "89"))))
+        val ics = JobCalendar.invite(j, 90, "Sippel Plumbing", now = visit)
+        assert(ics.contains("DTSTART:20270115T080000Z")) { ics }
+        assert(ics.contains("DTEND:20270115T093000Z")) { ics }
+        assert(ics.contains("SUMMARY:Sippel Plumbing visit\r\n")) { ics }
+        assert(ics.contains("LOCATION:1 Main St\\, Crystal Lake")) { ics }
+        assert(ics.contains("visit for Water heater.\\nQuote #Q01152027-01")) { ics }
+        assert(!ics.contains("1500") && !ics.contains("[job:")) { ics }
+    }
 }

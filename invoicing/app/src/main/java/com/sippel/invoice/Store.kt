@@ -236,7 +236,7 @@ class Settings(context: Context) {
         val seen = mutableMapOf<String, Int>()
         for (it in items) {
             val k = key(it.description)
-            if (k !in known) continue
+            if (k !in known && k != key(SERVICE_CALL)) continue
             val n = (seen[k] ?: 0) + 1
             seen[k] = n
             val price = Invoice.money(it.amount) ?: continue
@@ -248,7 +248,8 @@ class Settings(context: Context) {
     private fun key(item: String) = item.trim().lowercase()
 
     companion object {
-        val STANDARD_ITEMS = listOf("Water heater", "Sump pump", "Garbage disposal", "Toilet install",
+        const val SERVICE_CALL = "Service call"
+        val STANDARD_ITEMS = listOf("Service call", "Water heater", "Sump pump", "Garbage disposal", "Toilet install",
             "Toilet repair", "Sink repair", "Sink install")
 
         /** 890 Broadway Ave, Lakewood (the point the web tool measured mileage to). */

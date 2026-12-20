@@ -123,6 +123,36 @@ object JobCalendar {
     }.getOrDefault(true)
 
     /** Marks a job's event, so it can be found even if the app lost its event id. */
+
+    /**
+     * A plain calendar invite (.ics) for the customer: the visit time, place and quote number,
+     * none of the app's own notes or prices. Opens in any calendar app or email.
+     */
+    fun invite(job: Job, minutes: Int, from: String, now: Long = System.currentTimeMillis()): String {
+        val inv = job.invoice
+        val utc = java.text.SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", java.util.Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        fun esc(s: String) = s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\r", "").replace("\n", "\\n")
+        val work = inv.combinedLines().map { it.first }.filter { it.isNotBlank() && !it.equals(Settings.SERVICE_CALL, true) }.joinToString(", ")
+        val name = from.ifBlank { "Sippel Plumbing" }
+        val details = buildString {
+            append("$name visit")
+            if (work.isNotBlank()) append(" for $work")
+            append(".\n${inv.kind} #${job.shownNumber()}")
+        }
+        val lines = listOf(
+            "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Sippel Plumbing//Invoice//EN", "METHOD:PUBLISH",
+            "BEGIN:VEVENT",
+            "UID:${job.id}@sippelplumbing.com",
+            "DTSTAMP:${utc.format(now)}",
+            "DTSTART:${utc.format(job.visitAt)}",
+            "DTEND:${utc.format(job.visitAt + minutes * 60_000L)}",
+            "SUMMARY:${esc("$name visit")}",
+            "LOCATION:${esc(inv.fullAddress())}",
+            "DESCRIPTION:${esc(details)}",
+            "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:${esc("$name visit")}", "TRIGGER:-PT60M", "END:VALARM",
+            "END:VEVENT", "END:VCALENDAR")
+        return lines.joinToString("\r\n", postfix = "\r\n")
+    }
     fun tag(jobId: String) = "Sippel Plumbing app [job:$jobId]"
 
     /** The job's events in any calendar, found by their tag. */

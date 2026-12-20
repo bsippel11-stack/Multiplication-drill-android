@@ -39,6 +39,9 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.Calendar
 import java.util.concurrent.Executors
 import java.util.function.Consumer
@@ -528,13 +531,35 @@ class MainActivity : Activity() {
         }
         if (job.pdfAt > 0 && job.pdfUri.isNotEmpty()) showResult(job)
 
-        make.setOnClickListener {
+        var askedServiceCall = false
+        fun makePdfNow() {
             val typed = read()
             val missing = typed.missing()
             if (missing.isNotEmpty()) {
                 AlertDialog.Builder(this).setTitle("Fill these in first")
                     .setMessage(missing.joinToString("\n")).setPositiveButton("OK", null).show()
-                return@setOnClickListener
+                return
+            }
+            // A quote without a service call: offer one, once, at the last price charged.
+            if (kind == Invoice.KINDS[0] && !askedServiceCall &&
+                typed.items.none { it.description.contains(Settings.SERVICE_CALL, true) }) {
+                askedServiceCall = true
+                val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+                val amount = EditText(this).apply {
+                    hint = "$"
+                    inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                    setText(settings.lastPrice(Settings.SERVICE_CALL))
+                }
+                box.addView(amount)
+                AlertDialog.Builder(this).setTitle("Add a service call to the quote?").setView(box)
+                    .setPositiveButton("Add it") { _, _ ->
+                        addLine(Item(Settings.SERVICE_CALL, amount.text.toString().trim()))
+                        refresh()
+                        makePdfNow()
+                    }
+                    .setNegativeButton("No service call") { _, _ -> makePdfNow() }
+                    .show()
+                return
             }
             make.isEnabled = false
             val at = System.currentTimeMillis()
@@ -555,6 +580,7 @@ class MainActivity : Activity() {
                 make.isEnabled = true
             }
         }
+        make.setOnClickListener { makePdfNow() }
 
         // Saves (leaving does) and goes straight home, however many screens deep.
         col.addView(button("✓ Done", filled = true) {
@@ -911,17 +937,47 @@ class MainActivity : Activity() {
         return uri
     }
 
+    /** Writes the customer's calendar invite to Downloads › Sippel Invoices (replacing the last one). */
+    private fun saveInvite(job: Job): Uri {
+        val name = "Sippel Plumbing visit ${job.shownNumber()}.ics"
+        runCatching {
+            contentResolver.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                "${MediaStore.Downloads.DISPLAY_NAME} = ?", arrayOf(name))
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, "text/calendar")
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Sippel Invoices")
+        }
+        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("The phone wouldn't let the app save to Downloads.")
+        contentResolver.openOutputStream(uri)?.use {
+            it.write(JobCalendar.invite(job, settings.visitMinutes, "Sippel Plumbing").toByteArray())
+        } ?: error("The phone wouldn't let the app write the invite.")
+        return uri
+    }
+
     private fun send(saved: Job) {
         leaving?.invoke() // so a phone number typed after making the PDF is used
         val job = store.job(saved.id) ?: saved
         val inv = job.invoice
         val uri = Uri.parse(job.pdfUri)
-        val intent = Intent(Intent.ACTION_SEND).apply {
+        // A visit still to come: send a calendar invite along with it, and say the time in the text too.
+        val invite = if (job.visitAt > System.currentTimeMillis())
+            runCatching { saveInvite(job) }.onFailure { toast("Couldn't make the calendar invite: ${it.message}") }.getOrNull() else null
+        val visitText = if (invite != null) " I'll see you ${SimpleDateFormat("EEEE, MMM d 'at' h:mm a", Locale.US).format(Date(job.visitAt))}" +
+            " (the calendar invite adds it to your calendar)." else ""
+        val intent = (if (invite == null) Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
             clipData = ClipData.newUri(contentResolver, job.pdfName, uri)
+        } else Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "*/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(uri, invite))
+            clipData = ClipData.newUri(contentResolver, job.pdfName, uri).apply { addItem(ClipData.Item(invite)) }
+        }).apply {
             putExtra(Intent.EXTRA_SUBJECT, "Sippel Plumbing ${inv.kind.lowercase()}")
-            putExtra(Intent.EXTRA_TEXT, "Hi ${inv.name.trim().substringBefore(' ')}, here is your ${inv.kind.lowercase()} from Sippel Plumbing. Thank you!")
+            putExtra(Intent.EXTRA_TEXT, "Hi ${inv.name.trim().substringBefore(' ')}, here is your ${inv.kind.lowercase()} from Sippel Plumbing.$visitText Thank you!")
             if (inv.phone.isNotBlank()) putExtra("address", inv.phone.trim())
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
