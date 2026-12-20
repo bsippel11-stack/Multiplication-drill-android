@@ -53,4 +53,20 @@ class QuoteTest {
         assertTrue(d, d.startsWith("Quote #Q12202026-01"))
         assertTrue(d, "431 Mahogany Drive" in d && "847-555-0100" in d && "Total: $1447.00" in d)
     }
+
+    @Test fun conflictsWarnButIncludeAppAndCalendar() {
+        val nine = 1_800_000_000_000L
+        val hour = 3_600_000L
+        val a = Job(id = "a", number = "1", invoice = Invoice(name = "Smith"), visitAt = nine)
+        val b = Job(id = "b", number = "2", invoice = Invoice(name = "Jones"), visitAt = nine + 2 * hour, eventId = 7)
+        val me = Job(id = "me", visitAt = nine)
+        // 9:30 for an hour overlaps Smith (9-10) but not Jones (11-12).
+        val c = JobCalendar.conflicts(listOf(a, b, me), "me", nine + hour / 2, 60, emptyList())
+        assertEquals(listOf("#1 Smith"), c.map { it.title })
+        // A calendar event, and Jones's visit already in the calendar isn't listed twice.
+        val cal = listOf(JobCalendar.Busy(nine + 2 * hour, nine + 3 * hour, "Jones visit", "Brachaett", 7),
+            JobCalendar.Busy(nine + 2 * hour, nine + 3 * hour, "Dentist", "Personal", 9))
+        val d = JobCalendar.conflicts(listOf(a, b, me), "me", nine + 2 * hour, 60, cal)
+        assertEquals(listOf("Jones visit", "Dentist"), d.map { it.title })
+    }
 }

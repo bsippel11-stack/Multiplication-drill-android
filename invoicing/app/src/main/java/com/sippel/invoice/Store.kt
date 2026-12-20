@@ -195,6 +195,14 @@ class Settings(context: Context) {
     var taxRate: String
         get() = p.getString("taxRate", "") ?: ""
         set(v) = p.edit().putString("taxRate", v.trim()).apply()
+    /** Your Claude API key (platform.claude.com), for Find a new part. "" = search the store yourself. */
+    var claudeKey: String
+        get() = p.getString("claudeKey", "") ?: ""
+        set(v) = p.edit().putString("claudeKey", v.trim()).apply()
+    /** Which Claude: Haiku 5.5 (about 2–3¢ a search) or Sonnet 5.5 (about 9¢). */
+    var claudeModel: String
+        get() = p.getString("claudeModel", null) ?: PartFinder.HAIKU
+        set(v) = p.edit().putString("claudeModel", v).apply()
     /** The Google Calendar visits go in. */
     var calendarName: String
         get() = p.getString("calendarName", null)?.takeIf { it.isNotBlank() } ?: "Brachaett"

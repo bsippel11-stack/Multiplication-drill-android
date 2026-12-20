@@ -11,8 +11,8 @@ android {
         applicationId = "com.sippel.invoice"
         minSdk = 29
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.16"
+        versionCode = 19
+        versionName = "2.17"
     }
     signingConfigs {
         // The repo's shared key, so new builds install over old ones.
@@ -23,11 +23,22 @@ android {
             keyPassword = "android"
         }
     }
+    buildTypes {
+        // Shrinks the Claude SDK (about 60 MB of generated code) to what the app uses, with the SDK's own rules.
+        getByName("debug") {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    // The Claude SDK's libraries carry duplicate license/module files.
+    packaging {
+        resources.excludes += setOf("META-INF/*.md", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/versions/**", "META-INF/*.kotlin_module")
+    }
     kotlinOptions {
         jvmTarget = "17"
     }
@@ -36,6 +47,8 @@ android {
 dependencies {
     // Uploads to the Google Sheet whenever the phone gets internet, even if the app is closed.
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    // Claude, for "find the cheapest Kohler toilet at Home Depot".
+    implementation("com.anthropic:anthropic-java:3.25.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.robolectric:robolectric:4.14.1")

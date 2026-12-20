@@ -222,10 +222,50 @@ class PriceActivity : Activity() {
                     describe = wish.name
                     start(listOf(Parts.Part(key, wish.name, 1, wish.name, shop, wish.cheapest)))
                 }
-                if (wish.shop != null) go(wish.shop) else pickShop(wish.name, go)
+                if (settings.claudeKey.isNotBlank()) askClaude(said, wish, go)
+                else if (wish.shop != null) go(wish.shop) else pickShop(wish.name, go)
             }
             .setNegativeButton("Cancel") { _, _ -> finish() }
             .setCancelable(false).show()
+    }
+
+    /** Claude searches the stores and picks the product; its page opens for you to check. */
+    private fun askClaude(said: String, wish: Parts.Wish, searchMyself: (Parts.Shop) -> Unit) {
+        title.text = "Asking Claude…"
+        info.text = ""
+        coverText.text = "Claude is searching Home Depot and Ferguson…\n\"$said\""
+        cover.visibility = View.VISIBLE
+        setButtons("Cancel" to { finish() })
+        val key = settings.claudeKey
+        val model = settings.claudeModel
+        Thread {
+            val r = runCatching { PartFinder.find(key, model, said) }
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                val pick = r.getOrNull()
+                if (pick != null && pick.url.isNotEmpty()) {
+                    val name = pick.name.ifBlank { wish.name }
+                    val shop = pick.shop ?: wish.shop ?: Parts.Shop.HOME_DEPOT
+                    val partKey = Parts.FAVORITE + name
+                    Parts.forget(this, listOf(partKey))
+                    heading = name
+                    describe = name
+                    parts = listOf(Parts.Part(partKey, name, 1, wish.name, shop, wish.cheapest))
+                    priced = mutableListOf(null)
+                    find(0, shop, pick)
+                } else {
+                    val why = (r.exceptionOrNull() as? PartFinder.Failed)?.message
+                        ?: r.exceptionOrNull()?.let { "Something went wrong: ${it.message}" }
+                        ?: "Claude couldn't find it" + (pick?.note?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")
+                    AlertDialog.Builder(this).setTitle("No luck").setMessage(why)
+                        .setPositiveButton("Search the store myself") { _, _ ->
+                            if (wish.shop != null) searchMyself(wish.shop) else pickShop(wish.name, searchMyself)
+                        }
+                        .setNegativeButton("Cancel") { _, _ -> finish() }
+                        .setCancelable(false).show()
+                }
+            }
+        }.start()
     }
 
     private fun pickShop(name: String, then: (Parts.Shop) -> Unit) {
@@ -288,15 +328,19 @@ class PriceActivity : Activity() {
     }
 
     /** The store's search, for you to open the right product the first time. */
-    private fun find(i: Int, shop: Parts.Shop) {
+    /** [pick]: what Claude found, opened instead of the store's search. */
+    private fun find(i: Int, shop: Parts.Shop, pick: PartFinder.Pick? = null) {
         val part = parts[i]
         title.text = "Find: ${part.name}" + (if (part.qty > 1) " (you need ${part.qty})" else "")
-        info.text = "${shop.title}${step(i)}: " + (if (part.cheapest && shop == Parts.Shop.HOME_DEPOT) "sorted cheapest first. " else if (part.cheapest) "use the site's Sort to put the cheapest first. " else "") +
+        info.text = if (pick != null)
+            "Claude picked this at ${shop.title}" + (pick.price?.let { " (about ${Parts.money(it)} in the search)" } ?: "") +
+                (if (pick.note.isNotBlank()) ": ${pick.note}" else ".") + " Check it, then tap Use this product for today's price."
+        else "${shop.title}${step(i)}: " + (if (part.cheapest && shop == Parts.Shop.HOME_DEPOT) "sorted cheapest first. " else if (part.cheapest) "use the site's Sort to put the cheapest first. " else "") +
             "Open the right product, then tap Use this product. The app remembers it."
         cover.visibility = View.GONE
         stopPolling()
         onPage = null
-        web.loadUrl(shop.searchUrl(part.query, part.cheapest))
+        web.loadUrl(pick?.url ?: shop.searchUrl(part.query, part.cheapest))
         setButtons(
             "Use this product" to {
                 read { found ->

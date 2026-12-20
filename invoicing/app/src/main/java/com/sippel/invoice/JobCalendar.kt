@@ -113,6 +113,48 @@ object JobCalendar {
         } ?: true
     }.getOrDefault(true)
 
+    /** Something already booked when a visit would be. */
+    data class Busy(val start: Long, val end: Long, val title: String, val where: String, val eventId: Long)
+
+    /**
+     * Events in any of your calendars that overlap [start]–[end] (all-day ones left out), except
+     * [ownEventId], the visit's own event.
+     */
+    fun busy(c: Context, start: Long, end: Long, ownEventId: Long): List<Busy> {
+        if (!allowed(c)) return emptyList()
+        val out = mutableListOf<Busy>()
+        runCatching {
+            CalendarContract.Instances.query(c.contentResolver,
+                arrayOf(CalendarContract.Instances.EVENT_ID, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END,
+                    CalendarContract.Instances.TITLE, CalendarContract.Instances.ALL_DAY,
+                    CalendarContract.Instances.CALENDAR_DISPLAY_NAME),
+                start, end)?.use { cur ->
+                while (cur.moveToNext()) {
+                    val id = cur.getLong(0)
+                    val b = cur.getLong(1)
+                    val e = cur.getLong(2)
+                    if (id == ownEventId || cur.getInt(4) == 1 || b >= end || e <= start) continue
+                    out += Busy(b, e, cur.getString(3).orEmpty().ifBlank { "(busy)" }, cur.getString(5).orEmpty(), id)
+                }
+            }
+        }
+        return out.sortedBy { it.start }
+    }
+
+    /**
+     * Other jobs' visits that overlap, from the app (for ones not in the calendar), merged with
+     * [calendar] (what [busy] found). [minutes]: how long a visit is.
+     */
+    fun conflicts(jobs: List<Job>, jobId: String, start: Long, minutes: Int, calendar: List<Busy>): List<Busy> {
+        val end = start + minutes * 60_000L
+        val inCalendar = calendar.map { it.eventId }.toSet()
+        val fromApp = jobs.filter { j ->
+            j.id != jobId && j.visitAt > 0 && j.visitAt < end && j.visitAt + minutes * 60_000L > start &&
+                (j.eventId == 0L || j.eventId !in inCalendar)
+        }.map { Busy(it.visitAt, it.visitAt + minutes * 60_000L, "#${it.shownNumber()} ${it.invoice.name}".trim(), "Upcoming jobs", it.eventId) }
+        return (calendar + fromApp).sortedBy { it.start }
+    }
+
     fun delete(c: Context, id: Long) {
         if (id <= 0 || !allowed(c)) return
         runCatching { c.contentResolver.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), null, null) }

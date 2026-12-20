@@ -686,16 +686,48 @@ class MainActivity : Activity() {
             if (job.visitAt > 0) timeInMillis = job.visitAt
             else { add(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 9); set(Calendar.MINUTE, 0) }
         }
-        DatePickerDialog(this, { _, y, m, d ->
+        // Calendar access first, so the day's bookings can be shown.
+        if (!JobCalendar.allowed(this) && !getSharedPreferences("asked", MODE_PRIVATE).getBoolean("calendar", false)) {
+            getSharedPreferences("asked", MODE_PRIVATE).edit().putBoolean("calendar", true).apply()
+            afterPermissions = { scheduleVisit(id) }
+            requestPermissions(JobCalendar.PERMISSIONS, REQ_PERMS)
+            return
+        }
+        val minutes = settings.visitMinutes
+        val hm = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
+        fun busyText(b: JobCalendar.Busy) = "${hm.format(java.util.Date(b.start))}–${hm.format(java.util.Date(b.end))}  ${b.title}"
+
+        fun save(at: Long) {
+            store.job(id)?.let { store.put(it.copy(visitAt = at, updated = System.currentTimeMillis())) }
+            if (store.job(id)?.pdfAt ?: 0 > 0) Sync.schedule(this)
+            syncCalendar(id, ask = true)
+            leaving?.invoke(); leaving = null; current()
+        }
+        lateinit var pickTime: (Int, Int, Int) -> Unit
+        pickTime = { y, m, d ->
+            // The day's bookings, shown above the clock.
+            val day = Calendar.getInstance().apply { set(y, m, d, 0, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+            val dayBusy = JobCalendar.conflicts(store.jobs(), id, day, 24 * 60,
+                JobCalendar.busy(this, day, day + 86_400_000L, job.eventId))
             android.app.TimePickerDialog(this, { _, h, min ->
                 cal.set(y, m, d, h, min, 0)
                 cal.set(Calendar.MILLISECOND, 0)
-                store.job(id)?.let { store.put(it.copy(visitAt = cal.timeInMillis, updated = System.currentTimeMillis())) }
-                if (store.job(id)?.pdfAt ?: 0 > 0) Sync.schedule(this)
-                syncCalendar(id, ask = true)
-                leaving?.invoke(); leaving = null; current()
-            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), false).apply { setTitle("What time?") }.show()
-        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).apply { setTitle("Visit day") }.show()
+                val at = cal.timeInMillis
+                val clash = JobCalendar.conflicts(store.jobs(), id, at, minutes,
+                    JobCalendar.busy(this, at, at + minutes * 60_000L, store.job(id)?.eventId ?: 0))
+                if (clash.isEmpty()) save(at)
+                else AlertDialog.Builder(this).setTitle("Heads up: already booked then")
+                    .setMessage(clash.joinToString("\n") { busyText(it) } + "\n\nYou can still double up.")
+                    .setPositiveButton("Keep this time") { _, _ -> save(at) }
+                    .setNegativeButton("Pick another time") { _, _ -> pickTime(y, m, d) }
+                    .show()
+            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), false).apply {
+                setTitle(if (dayBusy.isEmpty()) "What time? (nothing else booked that day)"
+                else "What time? Booked that day:\n" + dayBusy.joinToString("\n") { busyText(it) })
+            }.show()
+        }
+        DatePickerDialog(this, { _, y, m, d -> pickTime(y, m, d) },
+            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).apply { setTitle("Visit day") }.show()
     }
 
     /**
@@ -1100,6 +1132,33 @@ class MainActivity : Activity() {
             }
         }, lp(top = 4))
 
+        header("Claude (for Find a new part)")
+        col.addView(label("With a Claude API key, \"cheapest Kohler toilet at Home Depot\" is searched for you and the product's page " +
+            "opens; the app then reads today's price from it. Without one, the store's search opens and you pick.", 13f))
+        val claudeKey = field("Claude API key (sk-ant-…)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, settings.claudeKey)
+        val kr = hrow()
+        kr.addView(button("Paste key", filled = false) {
+            val clip = getSystemService(ClipboardManager::class.java).primaryClip
+            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+            if (text.startsWith("sk-ant-")) { claudeKey.setText(text); settings.claudeKey = text; toast("Key saved") }
+            else toast("Copy the key first (it starts with sk-ant-)")
+        }, LinearLayout.LayoutParams(0, dp(52), 1f))
+        kr.addView(button("Get a key", filled = false) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://platform.claude.com/settings/keys")))
+        }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
+        var claudeModel = settings.claudeModel
+        lateinit var modelButtons: List<Button>
+        modelButtons = segmented(listOf("Haiku (~3¢)", "Sonnet (~9¢)"), {
+            if (claudeModel == PartFinder.SONNET) "Sonnet (~9¢)" else "Haiku (~3¢)"
+        }) { o ->
+            claudeModel = if (o.startsWith("Sonnet")) PartFinder.SONNET else PartFinder.HAIKU
+            settings.claudeModel = claudeModel
+            for (b in modelButtons) style(b, b.tag == o)
+        }
+        col.addView(label("Cost per search, paid from your Claude credits at platform.claude.com (Billing: $5 minimum). " +
+            "Haiku is plenty for finding the cheapest of something; Sonnet is better at picking the exact right model. " +
+            "Tip: set a monthly spend limit there (Limits) so it can never run away.", 13f))
+
         header("Visits (Upcoming jobs and your calendar)")
         col.addView(label("Google Calendar to put visits in", 13f))
         val calName = field("Calendar name", InputType.TYPE_TEXT_FLAG_CAP_WORDS, settings.calendarName)
@@ -1197,6 +1256,7 @@ class MainActivity : Activity() {
             settings.oldSheetUrl = oldUrl.text.toString()
             Parts.taxRate(tax.text.toString())?.let { settings.taxRate = it.toString() }
             settings.calendarName = calName.text.toString()
+            settings.claudeKey = claudeKey.text.toString()
             visitLen.text.toString().toIntOrNull()?.let { settings.visitMinutes = it }
             settings.standardItems = items.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }
                 .ifEmpty { Settings.STANDARD_ITEMS }

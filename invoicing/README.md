@@ -51,3 +51,13 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
   Settings (default "Brachaett"), with the address, work, number and phone, kept up to date.
 - **Find a new part**: "cheapest Kohler toilet at Home Depot" opens that search sorted by price; tap the one
   you want and it joins My parts (searchable).
+
+## Claude part search and visit conflicts (v2.17)
+
+- **Find a new part with Claude**: with a Claude API key in Settings (platform.claude.com, $5 of credits),
+  "cheapest Kohler toilet at Home Depot" is searched by Claude Haiku 5.5 (web search limited to homedepot.com
+  and ferguson.com, about 2–3¢ a search; Sonnet 5.5 selectable, about 9¢). Claude picks the product; its page
+  opens and the app reads today's price as usual. No key, or a failure: the store's own search opens instead.
+  Uses the official Anthropic Java SDK; the build shrinks it with R8 using the SDK's own rules.
+- **Visit conflicts**: picking a visit time lists what's already booked that day (all your calendars plus the
+  app's Upcoming jobs), and warns if the time overlaps. It's only a warning: "Keep this time" double-books.
