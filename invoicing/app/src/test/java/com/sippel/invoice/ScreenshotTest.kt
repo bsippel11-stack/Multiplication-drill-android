@@ -43,7 +43,8 @@ class ScreenshotTest {
     }
 
     private fun shoot(a: MainActivity, name: String) {
-        val scroll = a.findViewById<View>(android.R.id.content).let { (it as android.view.ViewGroup).getChildAt(0) as ScrollView }
+        val root = (a.findViewById<View>(android.R.id.content) as android.view.ViewGroup).getChildAt(0) as android.view.ViewGroup
+        val scroll = root.getChildAt(0) as ScrollView
         val content = scroll.getChildAt(0)
         val w = a.resources.displayMetrics.widthPixels
         content.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))

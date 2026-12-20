@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private val soft = Color.argb(0x22, 0x80, 0x80, 0x80)
 
     private lateinit var scroll: ScrollView
+    private lateinit var footer: LinearLayout
     private lateinit var col: LinearLayout
 
     /** Screens to go back to. */
@@ -75,16 +76,26 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scroll = ScrollView(this).apply { isFillViewport = true }
-        setContentView(scroll)
+        // Settings sits pinned at the bottom of the home screen.
+        footer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(6), dp(16), dp(8))
+            addView(button("⚙ Settings", filled = false) { show({ settingsScreen() }) }, LinearLayout.LayoutParams(-1, dp(52)))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(footer, LinearLayout.LayoutParams(-1, -2))
+        }
+        setContentView(root)
         // Android 15 draws apps under the status bar and the Back/Home buttons: keep clear of
         // both, and of the keyboard.
-        scroll.setOnApplyWindowInsetsListener { v, insets ->
+        root.setOnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val ime = insets.getInsets(WindowInsets.Type.ime())
             v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             WindowInsets.CONSUMED
         }
-        scroll.clipToPadding = false
         Sync.schedule(this)
         val job = intent.getStringExtra(EXTRA_JOB)
         if (job != null) { show({ home() }, root = true); show({ jobScreen(job) }) } else show({ home() }, root = true)
@@ -143,13 +154,15 @@ class MainActivity : Activity() {
         scroll.scrollTo(0, 0)
     }
 
-    private fun page(title: String, withBack: Boolean = true) {
+    private fun page(title: String?, withBack: Boolean = true) {
+        footer.visibility = if (withBack) View.GONE else View.VISIBLE
         col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(40))
         }
         scroll.removeAllViews()
         scroll.addView(col)
+        if (title == null) return
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         col.addView(bar)
         if (withBack) bar.addView(Button(this).apply {
@@ -170,18 +183,11 @@ class MainActivity : Activity() {
     // ---- Home ----
 
     private fun home() {
-        page("Sippel Plumbing", withBack = false)
-        (col.getChildAt(0) as LinearLayout).addView(Button(this).apply {
-            text = "⚙ Settings"
-            isAllCaps = false
-            textSize = 15f
-            setTextColor(brand)
-            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(soft) }
-            setOnClickListener { show({ settingsScreen() }) }
-        }, LinearLayout.LayoutParams(-2, dp(44)))
+        // The app's name is already in Android's title bar at the top.
+        page(null, withBack = false)
 
         val tripCard = card()
-        col.addView(tripCard, lp(top = 8))
+        col.addView(tripCard, lp(top = 0))
         fun drawTrip() {
             tripCard.removeAllViews()
             val t = TripService.load(this)
