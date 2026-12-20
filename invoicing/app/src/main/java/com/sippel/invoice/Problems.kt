@@ -52,7 +52,7 @@ object Problems {
     }
 
     /** Builds the report text. Pure (no Android Context) so it can be tested and used anywhere. */
-    fun report(where: String, e: Throwable?, what: String? = null, extra: String = ""): String = buildString {
+    fun report(where: String, e: Throwable?, what: String? = null, extra: String = "", likely: String? = null): String = buildString {
         appendLine("PROBLEM REPORT · Sippel Plumbing ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         appendLine("when: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}")
         appendLine("phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
@@ -66,7 +66,7 @@ object Problems {
             appendLine("  caused by: ${cause.javaClass.name}: ${cause.message}")
             cause = cause.cause; depth++
         }
-        appendLine("WHY (likely): " + why(e))
+        appendLine("WHY (likely): " + (likely ?: why(e)))
         val s = recentSteps()
         if (s.isNotEmpty()) {
             appendLine()

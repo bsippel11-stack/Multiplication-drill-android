@@ -266,7 +266,10 @@ class PriceActivity : Activity() {
                     }
                     val failure = r.exceptionOrNull()
                     val report = Problems.report("Parts › Find a new part (Claude search: \"$said\")",
-                        failure?.cause ?: failure, what = if (failure == null) why else null, extra = PartFinder.lastReport)
+                        failure?.cause ?: failure, what = if (failure == null) why else null, extra = PartFinder.lastReport,
+                        likely = if (failure != null) null else if ("usage limit" in why || "searches" in PartFinder.lastReport.substringAfterLast("note:", ""))
+                            "Claude used up its ${PartFinder.MAX_SEARCHES} web searches before finding a product page."
+                        else "Claude searched but didn't find a product that matched (no error in the app).")
                     Problems.save(this, report)
                     getSharedPreferences("claude", MODE_PRIVATE).edit().putString("last", report).apply()
                     AlertDialog.Builder(this).setTitle("No luck").setMessage(why)

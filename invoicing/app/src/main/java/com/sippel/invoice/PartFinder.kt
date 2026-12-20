@@ -33,10 +33,15 @@ object PartFinder {
     const val HAIKU = "claude-haiku-5-5"
     const val SONNET = "claude-sonnet-5-5"
 
+    /** Searches Claude may make per request ($10 per 1,000 searches, so at most 8 cents). Was 3: too few, it ran out. */
+    const val MAX_SEARCHES = 8L
+
     private val SYSTEM = """
 You help a plumber in McHenry County, Illinois find parts at Home Depot (homedepot.com) and Ferguson (ferguson.com).
 Search those sites for what they ask for. If they say "cheapest", pick the lowest-priced product that really is what
 they asked for (a whole toilet, not a seat or a part for one). If they name no store, use Home Depot.
+You have up to $MAX_SEARCHES web searches in all, so spend them carefully: short searches, one at a time, like
+"Kohler toilet homedepot.com". Product pages are homedepot.com/p/... and ferguson.com/product/... links.
 Pick one product and give the link to its own product page (not a search page).
 Answer with only this JSON, nothing else:
 {"name": "short product name with brand and model", "store": "Home Depot" or "Ferguson", "url": "product page link",
@@ -95,7 +100,7 @@ If you can't find it, give "url": "" and say why in "note".
                 .system(SYSTEM)
                 .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).build())
                 .addTool(WebSearchTool20260318.builder()
-                    .maxUses(3L)
+                    .maxUses(MAX_SEARCHES)
                     .allowedDomains(listOf("homedepot.com", "ferguson.com"))
                     .build())
                 .addUserMessage(request)
@@ -119,6 +124,8 @@ If you can't find it, give "url": "" and say why in "note".
             }
             val text = response.content().mapNotNull { b -> b.text().orElse(null)?.text() }.joinToString("\n")
             val pick = parse(text) ?: fail("Couldn't understand Claude's answer. Try again.")
+            if (Regex("usage limit|max_uses|ran out of searches", RegexOption.IGNORE_CASE).containsMatchIn(pick.note + " " + text))
+                note("note: Claude used up its $MAX_SEARCHES searches")
             note("picked: name=\"${pick.name}\" store=${pick.shop} url=${pick.url.ifEmpty { "(none)" }} price=${pick.price} note=\"${pick.note}\"")
             lastReport = log.toString()
             return pick
