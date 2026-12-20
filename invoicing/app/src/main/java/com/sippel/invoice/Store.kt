@@ -47,10 +47,7 @@ class Store private constructor(private val file: File) {
     /** Replaces the imported customers (keeping map positions already found). Returns how many. */
     @Synchronized fun setCustomers(list: List<Customer>): Int {
         val known = customers.associateBy { it.key + "|" + it.street.lowercase() }
-        customers = list.groupBy { it.key }.map { (_, same) ->
-            // Same name more than once: keep the row with the most filled in.
-            same.maxBy { listOf(it.phone, it.street, it.city, it.zip).count(String::isNotBlank) }
-        }.map { c -> known[c.key + "|" + c.street.lowercase()]?.let { c.copy(lat = it.lat, lon = it.lon) } ?: c }
+        customers = Customer.dedupe(list).map { c -> known[c.key + "|" + c.street.lowercase()]?.let { c.copy(lat = it.lat, lon = it.lon) } ?: c }
             .toMutableList()
         save()
         return customers.size
@@ -184,6 +181,10 @@ class Settings(context: Context) {
     var sheetUrl: String
         get() = p.getString("sheetUrl", "") ?: ""
         set(v) = p.edit().putString("sheetUrl", v.trim()).apply()
+    /** Link to the old Google Sheet tracker, to import customers from all its tabs. */
+    var oldSheetUrl: String
+        get() = p.getString("oldSheetUrl", "") ?: ""
+        set(v) = p.edit().putString("oldSheetUrl", v.trim()).apply()
     var homeLat: Double
         get() = p.getString("homeLat", null)?.toDoubleOrNull() ?: HOME_LAT
         set(v) = p.edit().putString("homeLat", v.toString()).apply()

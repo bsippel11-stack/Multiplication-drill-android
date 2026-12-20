@@ -77,20 +77,28 @@ object Sync {
     /** Reads the "Old customers" tab through the sheet script. Returns how many, or an error. */
     fun importCustomers(c: Context): Pair<Int, String?> {
         val url = Settings(c).sheetUrl
+        val source = Settings(c).oldSheetUrl
         if (url.isBlank()) return 0 to NOT_SET_UP
         val reply = try {
-            Net.get(url + (if ('?' in url) "&" else "?") + "action=customers", 60_000)
+            Net.get(url + (if ('?' in url) "&" else "?") + "action=customers" +
+                (if (source.isNotBlank()) "&source=" + java.net.URLEncoder.encode(source, "UTF-8") else ""), 120_000)
         } catch (e: IOException) { return 0 to e.message }
         val o = parse(reply) ?: return 0 to explain(reply)
-        if (!o.optBoolean("ok")) return 0 to o.optString("error", "The sheet couldn't read the Old customers tab.")
+        if (!o.optBoolean("ok")) return 0 to o.optString("error", "The sheet couldn't read the old customers.")
         val rows = o.optJSONArray("rows") ?: JSONArray()
         val list = (0 until rows.length()).mapNotNull { i ->
             val r = rows.optJSONObject(i) ?: return@mapNotNull null
             Customer.fromRow(r.keys().asSequence().associateWith { r.optString(it) })
         }
-        if (list.isEmpty()) return 0 to "Found the tab but no names in it. Is there a Name or Customer column?"
+        val tabs = o.optJSONArray("tabs")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+        if (list.isEmpty()) return 0 to "No customer names found" +
+            (if (tabs.isEmpty()) ". No tab has a Name or Customer heading in its first 10 rows." else " in: ${tabs.joinToString()}")
+        lastImport = "Read ${list.size} rows from ${tabs.joinToString().ifEmpty { "the sheet" }}"
         return Store.get(c).setCustomers(list) to null
     }
+
+    /** What the last import read, for showing in Settings. */
+    @Volatile var lastImport = ""
 
     fun pdfFile(c: Context, jobId: String) = File(File(c.filesDir, "pdf"), "$jobId.pdf")
 

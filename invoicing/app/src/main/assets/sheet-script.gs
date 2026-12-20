@@ -10,23 +10,44 @@
  */
 
 function doGet(e) {
-  if (e && e.parameter && e.parameter.action === 'customers') return oldCustomers();
+  if (e && e.parameter && e.parameter.action === 'customers') return oldCustomers(e.parameter.source);
   return json({ ok: true, sheet: SpreadsheetApp.getActive().getName() });
 }
 
-/** The "Old customers" tab (copied in from the old tracker), as rows of column name → text. */
-function oldCustomers() {
-  var sh = SpreadsheetApp.getActive().getSheetByName('Old customers');
-  if (!sh) return json({ ok: false, error: 'No tab named "Old customers" in the sheet yet.' });
-  var values = sh.getDataRange().getDisplayValues();
-  if (values.length < 2) return json({ ok: true, rows: [] });
-  var head = values[0];
-  var rows = values.slice(1).map(function (r) {
-    var o = {};
-    head.forEach(function (h, i) { if (h && r[i] !== '') o[h] = r[i]; });
-    return o;
+/**
+ * Customer rows from every tab of the old tracker (its link in "source"), or from this sheet's
+ * other tabs if no link. Each tab's header row is found by itself (first row with a name-like
+ * heading in the first 10), so 2023, 2024… tabs can have different layouts.
+ */
+function oldCustomers(source) {
+  var ss;
+  try {
+    ss = source ? SpreadsheetApp.openByUrl(source) : SpreadsheetApp.getActive();
+  } catch (err) {
+    return json({ ok: false, error: 'Could not open the old tracker: ' + err });
+  }
+  var skip = ['Invoices', 'Trips', 'Gas', 'Car repairs'];
+  var rows = [];
+  var tabs = [];
+  ss.getSheets().forEach(function (sh) {
+    if (!source && skip.indexOf(sh.getName()) >= 0) return;
+    var values = sh.getDataRange().getDisplayValues();
+    var headRow = -1;
+    for (var i = 0; i < Math.min(values.length, 10) && headRow < 0; i++) {
+      if (values[i].some(function (c) { return /name|customer|client/i.test(c); })) headRow = i;
+    }
+    if (headRow < 0) return;
+    var head = values[headRow];
+    var n = 0;
+    values.slice(headRow + 1).forEach(function (r) {
+      var o = {};
+      var any = false;
+      head.forEach(function (h, k) { if (h && r[k] !== '') { o[h] = r[k]; any = true; } });
+      if (any) { o['_tab'] = sh.getName(); rows.push(o); n++; }
+    });
+    tabs.push(sh.getName() + ' (' + n + ')');
   });
-  return json({ ok: true, rows: rows });
+  return json({ ok: true, rows: rows, tabs: tabs });
 }
 
 function doPost(e) {

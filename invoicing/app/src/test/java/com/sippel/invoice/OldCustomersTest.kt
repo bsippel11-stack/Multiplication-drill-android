@@ -24,6 +24,32 @@ class OldCustomersTest {
         assertNull(Customer.fromRow(mapOf("Phone" to "8155551212")))
     }
 
+    @Test fun duplicatesAcrossYearsMerge() {
+        val rows2023 = listOf(
+            Customer("Tim Sughroue", "", "431 Mahogany Drive", "Algonquin", "IL", "60102"),
+            Customer("Mary Jones", "815-555-1212", "12 Main St", "Cary", "IL", ""),
+        )
+        val rows2024 = listOf(
+            Customer("tim  sughroue.", "847-555-0100", "", "", "", ""),        // same name, different spacing/case
+            Customer("Mary Jones", "815-555-1212", "12 Main St", "Cary", "IL", "60013"),
+            Customer("Timothy Sughroue", "(847) 555-0100", "", "", "", ""),     // same phone
+            Customer("Bob Smith", "", "5 Oak Ln", "Crystal Lake", "IL", "60014"),
+        )
+        val out = Customer.dedupe(rows2023 + rows2024).sortedBy { it.name }
+        assertEquals(3, out.size)
+        assertEquals(Customer("Bob Smith", "", "5 Oak Ln", "Crystal Lake", "IL", "60014"), out[0])
+        assertEquals(Customer("Mary Jones", "815-555-1212", "12 Main St", "Cary", "IL", "60013"), out[1])
+        val tim = out[2]
+        assertEquals("847-555-0100", tim.phone)
+        assertEquals("431 Mahogany Drive", tim.street)
+        assertEquals("60102", tim.zip)
+    }
+
+    @Test fun headerAndTotalRowsSkipped() {
+        assertNull(Customer.fromRow(mapOf("Name" to "Name", "Phone" to "Phone")))
+        assertNull(Customer.fromRow(mapOf("Customer" to "TOTAL", "Amount" to "50000")))
+    }
+
     @Test fun importKeepsOnePerNameAndMapPositions() {
         val f = File.createTempFile("data", ".json").also { it.delete() }
         val s = Store.at(f)

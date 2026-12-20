@@ -828,21 +828,29 @@ class MainActivity : Activity() {
         }, lp(top = 6))
 
         header("Old customers")
+        val oldUrl = field("Old tracker link (Google Sheet)", InputType.TYPE_TEXT_VARIATION_URI, settings.oldSheetUrl)
+        col.addView(button("Paste old tracker link", filled = false) {
+            val clip = getSystemService(ClipboardManager::class.java).primaryClip
+            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+            if (text.contains("docs.google.com/spreadsheets")) oldUrl.setText(text) else toast("Copy the old sheet's link first")
+        }, lp(top = 4))
         val oldCount = label("${store.customers().size} customers imported from your old tracker", 14f)
         col.addView(oldCount)
         col.addView(button("Import old customers from the sheet", filled = false) {
             settings.sheetUrl = url.text.toString()
-            oldCount.text = "Importing…"
+            settings.oldSheetUrl = oldUrl.text.toString()
+            oldCount.text = "Importing… (a big tracker can take a minute)"
             io.execute {
                 val (n, err) = Sync.importCustomers(this)
                 main.post {
-                    oldCount.text = err?.let { "✗ $it" } ?: "✓ $n customers imported from your old tracker"
+                    oldCount.text = err?.let { "✗ $it" } ?: "✓ $n customers (duplicates merged). ${Sync.lastImport}"
                     if (err == null) io.execute { runCatching { CaptureActivity.locatePastJobs(this, 40) } }
                 }
             }
         }, lp(top = 4))
-        col.addView(label("In your old tracker: right-click its tab › Copy to › Existing spreadsheet › pick the Sippel sheet. " +
-            "In the Sippel sheet, rename that copied tab to: Old customers. Then tap Import. Import again any time; it replaces the list.", 13f))
+        col.addView(label("Paste the link to your old tracker (open it, Share › Copy link, or copy it from the address bar). " +
+            "Every tab (2023, 2024…) is read and the same customer across tabs is merged into one. " +
+            "Import again any time; it replaces the list.", 13f))
 
         header("Knowing who texted an address")
         val perms = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -906,6 +914,7 @@ class MainActivity : Activity() {
             settings.payableTo = payable.text.toString().trim().ifEmpty { settings.payableTo }
             settings.payableAddress = address.text.toString().trim().ifEmpty { settings.payableAddress }
             settings.sheetUrl = url.text.toString()
+            settings.oldSheetUrl = oldUrl.text.toString()
             settings.standardItems = items.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }
                 .ifEmpty { Settings.STANDARD_ITEMS }
             Sync.schedule(this)
