@@ -630,14 +630,10 @@ class MainActivity : Activity() {
         val detail = data.getStringExtra(PriceActivity.RESULT_DETAIL).orEmpty()
         val id = priceJob
         val items = listOf(Item(desc, amount)) + List(Invoice.MIN_ITEMS - 1) { Item() }
-        if (action == PriceActivity.ACTION_QUOTE) {
+        // Priced parts only ever make a quote.
+        if (action == PriceActivity.ACTION_QUOTE || id == null) {
             startQuote(Invoice(kind = Invoice.KINDS[0], items = items, expenses = cost,
                 notes = detail.takeIf { !it.equals(desc, true) }.orEmpty()))
-            return
-        }
-        if (action == PriceActivity.ACTION_NEW || id == null) {
-            val j = store.create(Job(invoice = Invoice(items = items, expenses = cost)))
-            show({ jobScreen(j.id) })
             return
         }
         leaving?.invoke()
@@ -656,7 +652,7 @@ class MainActivity : Activity() {
             val items = inv.items.toMutableList()
             val blank = items.indexOfFirst { it.description.isBlank() && it.amount.isBlank() }
             if (blank >= 0) items[blank] = Item(desc, amount) else items += Item(desc, amount)
-            inv.copy(items = items)
+            inv.copy(items = items, kind = Invoice.KINDS[0])
         }
         store.put(job.copy(invoice = next, updated = System.currentTimeMillis()))
         if (job.pdfAt > 0) Sync.schedule(this)

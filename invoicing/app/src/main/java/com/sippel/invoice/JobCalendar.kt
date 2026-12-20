@@ -50,7 +50,7 @@ object JobCalendar {
     fun title(job: Job): String {
         val inv = job.invoice
         val work = inv.combinedLines().map { it.first }.filter { it.isNotBlank() }.joinToString(", ")
-        return "🪠 " + listOf(job.shownNumber(), work, inv.name.trim()).filter { it.isNotBlank() }.joinToString(" · ") + " 🪠"
+        return "🔧 " + listOf(job.shownNumber(), work, inv.name.trim()).filter { it.isNotBlank() }.joinToString(" · ") + " 🔧"
     }
 
     fun description(job: Job): String {

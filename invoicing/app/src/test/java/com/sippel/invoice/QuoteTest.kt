@@ -48,7 +48,7 @@ class QuoteTest {
         val j = Job(number = "12202026-01", invoice = Invoice(kind = "Quote", name = "Tim Sughroue", phone = "847-555-0100",
             street = "431 Mahogany Drive", city = "Algonquin", state = "IL", zip = "60102",
             items = listOf(Item("Water heater", "1447"), Item(), Item(), Item())))
-        assertEquals("🪠 Q12202026-01 · Water heater · Tim Sughroue 🪠", JobCalendar.title(j))
+        assertEquals("🔧 Q12202026-01 · Water heater · Tim Sughroue 🔧", JobCalendar.title(j))
         val d = JobCalendar.description(j)
         assertTrue(d, d.startsWith("Quote #Q12202026-01"))
         assertTrue(d, "431 Mahogany Drive" in d && "847-555-0100" in d && "Total: $1447.00" in d)

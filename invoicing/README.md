@@ -45,6 +45,7 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
   (in-app WebView, no login) and the price read from the page. Sales tax: McHenry County 7.0% by default.
 - Markup per category (% or $ added), remembered. The invoice gets one line per category: cost with tax
   rounded up to the dollar, plus markup.
+- Parts & prices only ever makes a quote (adding to a job turns it into a quote).
 - **Create a quote**: pick a past customer or a new one; numbered Q + the invoice number (Q12202026-01).
   Then pick the visit day and time: it shows in **Upcoming jobs** and goes in the Google Calendar named in
   Settings (default "Brachaett"), with the address, work, number and phone, kept up to date.

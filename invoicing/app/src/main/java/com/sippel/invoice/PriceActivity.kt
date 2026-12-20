@@ -481,11 +481,10 @@ class PriceActivity : Activity() {
         }
         fun add(b: Button) = col.addView(b, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(8) })
         if (intent.getBooleanExtra(EXTRA_FOR_JOB, false)) {
-            add(button("Add to the invoice", filled = true) { done(ACTION_LINE) })
+            add(button("Add to the quote", filled = true) { done(ACTION_LINE) })
             add(button("Add the cost to the job's expenses", filled = false) { done(ACTION_EXPENSES) })
         } else {
             add(button("Create a quote", filled = true) { done(ACTION_QUOTE) })
-            add(button("Start an invoice with this", filled = false) { done(ACTION_NEW) })
         }
         add(button("Pick different products", filled = false) {
             Parts.forget(this, parts.map { it.key }.filterNot { it.startsWith(Parts.FAVORITE) })
