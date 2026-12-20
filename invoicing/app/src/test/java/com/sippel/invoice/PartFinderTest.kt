@@ -44,15 +44,30 @@ class PartFinderTest {
     @Test fun readsTheAnswer() {
         val p = PartFinder.parse("""Here you go:
             {"name": "Kohler Highline Classic", "store": "Home Depot", "url": "https://www.homedepot.com/p/123",
-             "price": 229.0, "note": "Cheapest full Kohler toilet."}""")!!
+             "price": 229.0, "note": "Cheapest full Kohler toilet."}""")!!.picks.single()
         assertEquals("Kohler Highline Classic", p.name)
         assertEquals(Parts.Shop.HOME_DEPOT, p.shop)
         assertEquals(229.0, p.price!!, 0.0)
-        val none = PartFinder.parse("""{"name": "", "store": "Ferguson", "url": "", "price": null, "note": "Not sold there."}""")!!
+        val none = PartFinder.parse("""{"name": "", "store": "Ferguson", "url": "", "price": null, "note": "Not sold there."}""")!!.picks.single()
         assertEquals("", none.url)
         assertNull(none.price)
         assertEquals(Parts.Shop.FERGUSON, none.shop)
         assertNull(PartFinder.parse("no json here"))
+    }
+
+    @Test fun readsAListOfStores() {
+        val a = PartFinder.parse("""{"options": [
+            {"name": "Kohler Highline", "store": "Menards", "url": "https://www.menards.com/main/p-1.htm", "price": 189, "note": "In stock"},
+            {"name": "Kohler Highline", "store": "Lowe's", "url": "https://www.lowes.com/pd/2", "price": 199.5, "note": ""},
+            {"name": "Kohler Highline", "store": "SupplyHouse.com", "url": "https://www.supplyhouse.com/x", "price": null, "note": "Ships free"},
+            {"name": "Kohler Highline", "store": "Ace", "url": "", "price": 210, "note": "no link"}],
+            "note": "Not at Home Depot or Ferguson."}""")!!
+        assertEquals(listOf(Parts.Shop.MENARDS, Parts.Shop.LOWES, Parts.Shop.ONLINE), a.found.map { it.shop })
+        assertEquals("SupplyHouse.com", a.found[2].store)
+        assertEquals("Not at Home Depot or Ferguson.", a.note)
+        assertTrue(PartFinder.parse("""{"options": [], "note": "Not sold anywhere."}""")!!.found.isEmpty())
+        assertEquals(Parts.Shop.LOWES, Parts.understand("best price on a Moen faucet at Lowes").shop)
+        assertEquals("Moen faucet", Parts.understand("best price on a Moen faucet at Lowes").name)
     }
 
     /** A real-shaped answer; [searched] adds the web search blocks (server_tool_use + results) a real search returns. */
@@ -81,7 +96,7 @@ class PartFinderTest {
             else message("end_turn", """{"name": "Kohler Highline", "store": "Home Depot", "url": "https://www.homedepot.com/p/9", "price": 199, "note": "Lowest price."}"""))
         }.use { server ->
             val pick = PartFinder.find("sk-ant-test", PartFinder.HAIKU, "cheapest kohler toilet at home depot",
-                server.url)
+                server.url).found.single()
             assertEquals("Kohler Highline", pick.name)
             assertEquals("https://www.homedepot.com/p/9", pick.url)
             assertEquals(2, bodies.size)
@@ -89,7 +104,8 @@ class PartFinderTest {
             assertEquals("claude-haiku-5-5", first.getString("model"))
             val tool = first.getJSONArray("tools").getJSONObject(0)
             assertEquals("web_search_20260318", tool.getString("type"))
-            assertTrue(tool.getJSONArray("allowed_domains").toString().contains("homedepot.com"))
+            assertEquals("Crystal Lake", tool.getJSONObject("user_location").getString("city"))
+            assertTrue("searches every store now", !tool.has("allowed_domains"))
             assertEquals("low", first.getJSONObject("output_config").getString("effort"))
             // The resume sends the paused answer back as the assistant's turn.
             val msgs = bodies[1].getJSONArray("messages")

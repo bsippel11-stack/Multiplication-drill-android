@@ -234,7 +234,7 @@ class PriceActivity : Activity() {
     private fun askClaude(said: String, wish: Parts.Wish, searchMyself: (Parts.Shop) -> Unit) {
         title.text = "Asking Claude…"
         info.text = ""
-        coverText.text = "Claude is searching Home Depot and Ferguson…\n\"$said\""
+        coverText.text = "Claude is searching Home Depot and Ferguson, then other stores if needed…\n\"$said\""
         cover.visibility = View.VISIBLE
         setButtons("Cancel" to { finish() })
         val key = settings.claudeKey
@@ -243,22 +243,20 @@ class PriceActivity : Activity() {
             val r = runCatching { PartFinder.find(key, model, said) }
             main.post {
                 if (isFinishing || isDestroyed) return@post
-                val pick = r.getOrNull()
-                if (pick != null && pick.url.isNotEmpty()) {
+                val answer = r.getOrNull()
+                val found = answer?.found.orEmpty()
+                val usual = found.singleOrNull()?.takeIf { it.shop == Parts.Shop.HOME_DEPOT || it.shop == Parts.Shop.FERGUSON }
+                if (usual != null) {
+                    // One product at Home Depot or Ferguson: open it straight away to read today's price.
                     getSharedPreferences("claude", MODE_PRIVATE).edit().putString("last", PartFinder.lastReport).apply()
-                    val name = pick.name.ifBlank { wish.name }
-                    val shop = pick.shop ?: wish.shop ?: Parts.Shop.HOME_DEPOT
-                    val partKey = Parts.FAVORITE + name
-                    Parts.forget(this, listOf(partKey))
-                    heading = name
-                    describe = name
-                    parts = listOf(Parts.Part(partKey, name, 1, wish.name, shop, wish.cheapest))
-                    priced = mutableListOf(null)
-                    find(0, shop, pick)
+                    usePick(usual, wish)
+                } else if (found.isNotEmpty()) {
+                    getSharedPreferences("claude", MODE_PRIVATE).edit().putString("last", PartFinder.lastReport).apply()
+                    showOptions(answer!!, wish, searchMyself)
                 } else {
                     val why = (r.exceptionOrNull() as? PartFinder.Failed)?.message
                         ?: r.exceptionOrNull()?.let { "Something went wrong: ${it.message}" }
-                        ?: "Claude couldn't find it" + (pick?.note?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")
+                        ?: "Claude couldn't find it" + (answer?.note?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")
                     // Not a PartFinder failure (e.g. it crashed before reporting): note it too.
                     r.exceptionOrNull()?.takeIf { it !is PartFinder.Failed }?.let { e ->
                         PartFinder.lastReport += "error outside the search: ${e.javaClass.name}: ${e.message}\n" +
@@ -285,6 +283,76 @@ class PriceActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    /** Opens what Claude found to read today's price (Use this product), as one part. */
+    private fun usePick(pick: PartFinder.Pick, wish: Parts.Wish) {
+        restoreCover()
+        val name = pick.name.ifBlank { wish.name }
+        val shop = pick.shop ?: wish.shop ?: Parts.Shop.ONLINE
+        val partKey = Parts.FAVORITE + name
+        Parts.forget(this, listOf(partKey))
+        heading = name
+        describe = name
+        parts = listOf(Parts.Part(partKey, name, 1, wish.name, shop, wish.cheapest))
+        priced = mutableListOf(null)
+        find(0, shop, pick)
+    }
+
+    /** Several products (a price comparison, or not at his usual stores): pick one, or copy its link to order it. */
+    private fun showOptions(answer: PartFinder.Answer, wish: Parts.Wish, searchMyself: (Parts.Shop) -> Unit) {
+        val picks = answer.found
+        Problems.step("Claude found ${picks.size} options")
+        title.text = if (picks.size == 1) "Claude found this" else "Claude found ${picks.size} options"
+        info.text = answer.note
+        cover.visibility = View.VISIBLE
+        cover.removeAllViews()
+        cover.gravity = Gravity.TOP
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(24)) }
+        cover.addView(ScrollView(this).apply { addView(col) }, LinearLayout.LayoutParams(-1, -1))
+        fun text(s: String, size: Float, bold: Boolean = false) = TextView(this).apply {
+            text = s; textSize = size
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        if (picks.size > 1 && wish.cheapest) col.addView(text("Cheapest first. Prices are from the search; Use this reads today's price.", 13f))
+        for (p in picks) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(soft) }
+            }
+            card.addView(text(p.name.ifBlank { wish.name }, 16f, bold = true))
+            card.addView(text(listOfNotNull(p.store.ifBlank { null }, p.price?.let { "about " + Parts.money(it) }).joinToString(" · "), 15f))
+            if (p.note.isNotBlank()) card.addView(text(p.note, 13f))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(button("Use this", filled = true) { usePick(p, wish) }, LinearLayout.LayoutParams(0, dp(46), 1f))
+            row.addView(button("Copy link", filled = false) { copyLink(p.url) },
+                LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6) })
+            row.addView(button("Browser", filled = false) { openInBrowser(p.url) },
+                LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6) })
+            card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
+        setButtons(
+            "Search a store myself" to { restoreCover(); if (wish.shop != null) searchMyself(wish.shop) else pickShop(wish.name, searchMyself) },
+            "Cancel" to { finish() },
+        )
+    }
+
+    /** Copies a product's link, to open and order it in your own browser (where you're signed in). */
+    private fun copyLink(url: String) {
+        if (url.isBlank()) return
+        getSystemService(android.content.ClipboardManager::class.java)
+            .setPrimaryClip(android.content.ClipData.newPlainText("Product link", url))
+        android.widget.Toast.makeText(this, "Link copied. Paste it in your browser to order.", android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun openInBrowser(url: String) {
+        if (url.isBlank()) return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: android.content.ActivityNotFoundException) { copyLink(url) }
     }
 
     private fun copyReport(report: String) {
@@ -358,7 +426,7 @@ class PriceActivity : Activity() {
         val part = parts[i]
         title.text = "Find: ${part.name}" + (if (part.qty > 1) " (you need ${part.qty})" else "")
         info.text = if (pick != null)
-            "Claude picked this at ${shop.title}" + (pick.price?.let { " (about ${Parts.money(it)} in the search)" } ?: "") +
+            "Claude picked this at ${pick.store.ifBlank { shop.title }}" + (pick.price?.let { " (about ${Parts.money(it)} in the search)" } ?: "") +
                 (if (pick.note.isNotBlank()) ": ${pick.note}" else ".") + " Check it, then tap Use this product for today's price."
         else "${shop.title}${step(i)}: " + (if (part.cheapest && shop == Parts.Shop.HOME_DEPOT) "sorted cheapest first. " else if (part.cheapest) "use the site's Sort to put the cheapest first. " else "") +
             "Open the right product, then tap Use this product. The app remembers it."
@@ -380,6 +448,7 @@ class PriceActivity : Activity() {
                         "Couldn't read a price on this page. If it's the product's page, type its price; otherwise open the product first.")
                 }
             },
+            "Copy link" to { copyLink(web.url.orEmpty()) },
             "Skip" to { skip(i) },
         )
     }

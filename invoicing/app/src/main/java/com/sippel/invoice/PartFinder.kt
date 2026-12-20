@@ -12,6 +12,7 @@ import com.anthropic.models.messages.Message
 import com.anthropic.models.messages.MessageCreateParams
 import com.anthropic.models.messages.OutputConfig
 import com.anthropic.models.messages.StopReason
+import com.anthropic.models.messages.UserLocation
 import com.anthropic.models.messages.WebSearchTool20260318
 import org.json.JSONObject
 import java.time.Duration
@@ -25,28 +26,40 @@ import java.time.Duration
  */
 object PartFinder {
 
-    /** What Claude found. [price] is from the search results, so it can be out of date. */
-    data class Pick(val name: String, val shop: Parts.Shop?, val url: String, val price: Double?, val note: String)
+    /** One product Claude found. [price] is from the search results, so it can be out of date. [store]: as Claude named it. */
+    data class Pick(val name: String, val shop: Parts.Shop?, val url: String, val price: Double?, val note: String,
+                    val store: String = shop?.title.orEmpty())
+
+    /** Claude's answer: the products (cheapest first when price was asked for), and a note on the search. */
+    data class Answer(val picks: List<Pick>, val note: String) {
+        val found get() = picks.filter { it.url.isNotEmpty() }
+    }
 
     class Failed(message: String, cause: Throwable? = null) : Exception(message, cause)
 
     const val HAIKU = "claude-haiku-5-5"
     const val SONNET = "claude-sonnet-5-5"
 
-    /** Searches Claude may make per request ($10 per 1,000 searches, so at most 8 cents). Was 3: too few, it ran out. */
-    const val MAX_SEARCHES = 8L
+    /** Searches Claude may make per request ($10 per 1,000 searches, so at most 12 cents). 3 was too few (it ran out). */
+    const val MAX_SEARCHES = 12L
 
     private val SYSTEM = """
-You help a plumber in McHenry County, Illinois find parts at Home Depot (homedepot.com) and Ferguson (ferguson.com).
-Search those sites for what they ask for. If they say "cheapest", pick the lowest-priced product that really is what
-they asked for (a whole toilet, not a seat or a part for one). If they name no store, use Home Depot.
-You have up to $MAX_SEARCHES web searches in all, so spend them carefully: short searches, one at a time, like
-"Kohler toilet homedepot.com". Product pages are homedepot.com/p/... and ferguson.com/product/... links.
-Pick one product and give the link to its own product page (not a search page).
+You help a plumber in McHenry County, Illinois (Crystal Lake area) find parts to buy.
+Where to look, in this order:
+1. Home Depot (homedepot.com) and Ferguson (ferguson.com): his usual stores.
+2. If it isn't there: Menards (menards.com), Lowe's (lowes.com), Ace Hardware (acehardware.com) and other stores near him.
+3. Then online: SupplyHouse.com, the maker's own site, Amazon and other online sellers.
+If he names a store, look there first.
+"Cheapest" means the lowest-priced product that really is what he asked for (a whole toilet, not a seat or a part for one).
+If he asks for the best price, or to compare or list, give several options from different stores (up to 6), cheapest first.
+Otherwise give the one best match (you may add one or two others if his usual stores don't have it).
+You have up to $MAX_SEARCHES web searches in all: short searches, one at a time, like "Kohler toilet homedepot.com".
+Every url must be the product's own page (homedepot.com/p/..., ferguson.com/product/..., etc.), not a search page.
 Answer with only this JSON, nothing else:
-{"name": "short product name with brand and model", "store": "Home Depot" or "Ferguson", "url": "product page link",
- "price": price in dollars as a number or null if not shown, "note": "one short sentence on why this one"}
-If you can't find it, give "url": "" and say why in "note".
+{"options": [{"name": "short product name with brand and model", "store": "store name", "url": "product page link",
+  "price": price in dollars as a number or null if not shown, "note": "one short sentence, e.g. in stock, ships free"}],
+ "note": "one short sentence about the search"}
+If you can't find it anywhere, give "options": [] and say why in "note".
 """.trimIndent()
 
     /** Step-by-step report of the last search, for "Copy details". */
@@ -68,7 +81,7 @@ If you can't find it, give "url": "" and say why in "note".
     }
 
     /** Runs on a background thread (it waits on the network). */
-    fun find(apiKey: String, model: String, request: String, baseUrl: String? = null): Pick {
+    fun find(apiKey: String, model: String, request: String, baseUrl: String? = null): Answer {
         val log = StringBuilder()
         val t0 = System.currentTimeMillis()
         fun note(s: String) { log.append("[").append((System.currentTimeMillis() - t0) / 100 / 10.0).append("s] ").append(s).append('\n') }
@@ -101,7 +114,8 @@ If you can't find it, give "url": "" and say why in "note".
                 .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).build())
                 .addTool(WebSearchTool20260318.builder()
                     .maxUses(MAX_SEARCHES)
-                    .allowedDomains(listOf("homedepot.com", "ferguson.com"))
+                    .userLocation(UserLocation.builder().city("Crystal Lake").region("Illinois").country("US")
+                        .timezone("America/Chicago").build())
                     .build())
                 .addUserMessage(request)
             note("sending…")
@@ -123,12 +137,13 @@ If you can't find it, give "url": "" and say why in "note".
                 else -> {}
             }
             val text = response.content().mapNotNull { b -> b.text().orElse(null)?.text() }.joinToString("\n")
-            val pick = parse(text) ?: fail("Couldn't understand Claude's answer. Try again.")
-            if (Regex("usage limit|max_uses|ran out of searches", RegexOption.IGNORE_CASE).containsMatchIn(pick.note + " " + text))
+            val answer = parse(text) ?: fail("Couldn't understand Claude's answer. Try again.")
+            if (Regex("usage limit|max_uses|ran out of searches", RegexOption.IGNORE_CASE).containsMatchIn(text))
                 note("note: Claude used up its $MAX_SEARCHES searches")
-            note("picked: name=\"${pick.name}\" store=${pick.shop} url=${pick.url.ifEmpty { "(none)" }} price=${pick.price} note=\"${pick.note}\"")
+            if (answer.picks.isEmpty()) note("picked: nothing. note=\"${answer.note}\"")
+            for (p in answer.picks) note("picked: name=\"${p.name}\" store=${p.store} url=${p.url.ifEmpty { "(none)" }} price=${p.price} note=\"${p.note}\"")
             lastReport = log.toString()
-            return pick
+            return answer
         } catch (e: Failed) {
             throw e
         } catch (e: UnauthorizedException) {
@@ -153,20 +168,31 @@ If you can't find it, give "url": "" and say why in "note".
         }
     }
 
-    /** Reads the JSON at the end of Claude's answer. */
-    fun parse(text: String): Pick? {
+    /** Reads the JSON at the end of Claude's answer: {"options": [...], "note"}, or one product on its own. */
+    fun parse(text: String): Answer? {
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
         if (start < 0 || end <= start) return null
         val o = runCatching { JSONObject(text.substring(start, end + 1)) }.getOrNull() ?: return null
+        val list = o.optJSONArray("options")
+        val picks = if (list != null) (0 until list.length()).mapNotNull { list.optJSONObject(it)?.let(::pick) }
+            else listOf(pick(o))
+        return Answer(picks.filter { it.url.isNotEmpty() || list == null }, o.optString("note").trim())
+    }
+
+    private fun pick(o: JSONObject): Pick {
         val url = o.optString("url").trim().takeIf { it.startsWith("https://") }.orEmpty()
-        val store = o.optString("store").lowercase()
+        val store = o.optString("store").trim()
+        val lower = store.lowercase()
         val shop = Parts.shopOf(url) ?: when {
-            "ferguson" in store -> Parts.Shop.FERGUSON
-            "home" in store -> Parts.Shop.HOME_DEPOT
+            "ferguson" in lower -> Parts.Shop.FERGUSON
+            "home" in lower -> Parts.Shop.HOME_DEPOT
+            "menards" in lower -> Parts.Shop.MENARDS
+            "lowe" in lower -> Parts.Shop.LOWES
+            "ace" in lower -> Parts.Shop.ACE
             else -> null
         }
         val price = if (o.isNull("price")) null else o.optDouble("price").takeIf { !it.isNaN() && it > 0 }
-        return Pick(o.optString("name").trim(), shop, url, price, o.optString("note").trim())
+        return Pick(o.optString("name").trim(), shop, url, price, o.optString("note").trim(), store.ifBlank { shop?.title.orEmpty() })
     }
 }

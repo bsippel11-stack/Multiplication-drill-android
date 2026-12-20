@@ -82,3 +82,8 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 ## v2.28: invoice or quote from a text, invite only
 - Sharing a text (or tapping an address) asks **🧾 Invoice** (start the job, navigate, count miles, as before) or **📋 Quote** (a quote, then pick the visit's day and time; no navigation).
 - Job screen: **📨 Send visit invite (no quote)** texts/emails only the calendar invite (asks for the visit time first if there isn't one).
+
+## v2.29: Claude searches more stores, lists options, copy link
+- Find a new part: Claude looks at Home Depot and Ferguson first, then Menards, Lowe's, Ace and other nearby stores (Crystal Lake area), then online (SupplyHouse, the maker, Amazon...). Up to 12 searches.
+- "Best price" / compare / list asks get several options, cheapest first: each has **Use this** (reads today's price), **Copy link** and **Browser** (to order it where you're signed in). A single Home Depot or Ferguson find opens straight away as before.
+- The product page has a **Copy link** button too.

@@ -14,7 +14,9 @@ import java.util.Locale
 object Parts {
 
     enum class Shop(val title: String) {
-        HOME_DEPOT("Home Depot"), FERGUSON("Ferguson");
+        HOME_DEPOT("Home Depot"), FERGUSON("Ferguson"), MENARDS("Menards"), LOWES("Lowe's"), ACE("Ace Hardware"),
+        /** Anywhere else (Amazon, SupplyHouse...): its search is a Google Shopping search. */
+        ONLINE("Online");
 
         /** The store's search; [cheapest]: sorted by price, low to high (Home Depot). */
         fun searchUrl(query: String, cheapest: Boolean = false): String {
@@ -23,6 +25,10 @@ object Parts {
                 HOME_DEPOT -> "https://www.homedepot.com/s/" + q.replace("+", "%20") +
                     (if (cheapest) "?sortby=price&sortorder=asc" else "")
                 FERGUSON -> "https://www.ferguson.com/search/?q=$q"
+                MENARDS -> "https://www.menards.com/main/search.html?search=$q"
+                LOWES -> "https://www.lowes.com/search?searchTerm=$q"
+                ACE -> "https://www.acehardware.com/search?query=$q"
+                ONLINE -> "https://www.google.com/search?tbm=shop&q=$q"
             }
         }
 
@@ -187,11 +193,15 @@ object Parts {
         val shop = when {
             Regex("home ?depot|\\bhd\\b").containsMatchIn(lower) -> Shop.HOME_DEPOT
             "ferguson" in lower -> Shop.FERGUSON
+            "menards" in lower -> Shop.MENARDS
+            Regex("lowe'?s").containsMatchIn(lower) -> Shop.LOWES
+            Regex("\\bace\\b").containsMatchIn(lower) -> Shop.ACE
             else -> null
         }
         val cheapest = Regex("cheapest|lowest[- ]price[d]?|least expensive|\\bcheap\\b|best price").containsMatchIn(lower)
         val drop = listOf(
-            "(?:at|from|on|in) (?:the )?(?:home ?depot|hd|ferguson)(?:'s)?(?: website| site)?", "home ?depot", "ferguson",
+            "(?:at|from|on|in) (?:the )?(?:home ?depot|hd|ferguson|menards|lowe'?s|ace(?: hardware)?)(?:'s)?(?: website| site)?",
+            "home ?depot", "ferguson", "menards", "lowe'?s", "\\bace hardware\\b",
             "^\\s*(?:please )?(?:can you |could you )?(?:find|get|search(?: for)?|look(?: up| for)?|show)(?: me)?",
             "the cheapest", "cheapest", "lowest[- ]price[d]?", "least expensive", "best price(?: on| for)?", "\\bcheap\\b",
             "^\\s*(?:the|a|an)\\b",
@@ -279,6 +289,10 @@ object Parts {
     fun shopOf(url: String) = when {
         "homedepot.com" in url -> Shop.HOME_DEPOT
         "ferguson.com" in url -> Shop.FERGUSON
+        "menards.com" in url -> Shop.MENARDS
+        "lowes.com" in url -> Shop.LOWES
+        "acehardware.com" in url -> Shop.ACE
+        url.startsWith("http") -> Shop.ONLINE
         else -> null
     }
 }
