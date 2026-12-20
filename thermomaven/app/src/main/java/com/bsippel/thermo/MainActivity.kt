@@ -79,13 +79,22 @@ class MainActivity : Activity() {
 
     private var ble: BleCapture? = null
 
+    // Auto-stop: cooks that reached their target (by AutoStop.key), and whether it turned the oven off.
+    private val reachedCooks = mutableSetOf<String>()
+    private var ovenAutoOff = false
+    private var autoStop: Boolean
+        get() = vault.prefs.getBoolean("autoStop", true)
+        set(v) = vault.prefs.edit().putBoolean("autoStop", v).apply()
+
     /** The two probes on screen: the first thermometer's first two. */
     private val device: Device? get() = devices.firstOrNull()
     private fun probe(i: Int): Probe? = device?.probes?.getOrNull(i)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Problems.install(this)
         Diag.init(this)
+        Problems.step("main screen opened")
         actionBar?.hide() // the screen has its own title row
         vault = Vault(this)
         lastUsed = LastUsed(vault.prefs)
@@ -151,6 +160,13 @@ class MainActivity : Activity() {
         renderProbeArea()
         renderOvenArea()
         refreshBottom()
+        Problems.takeCrash(this)?.let { r ->
+            AlertDialog.Builder(this).setTitle("The app closed unexpectedly last time")
+                .setMessage(r.lineSequence().filter { it.startsWith("WHERE") || it.startsWith("WHAT") || it.startsWith("WHY") }
+                    .joinToString("\n\n") + "\n\nCopy the details and paste them to Claude to get it fixed.")
+                .setPositiveButton("Copy details") { _, _ -> Problems.copy(this, r + "\n\nDIAGNOSTICS (last lines):\n" + Diag.text().takeLast(4000)) }
+                .setNegativeButton("Close", null).show()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -160,17 +176,23 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         ble?.stop()
+        CookWatch.stop(this)
+        probeLink?.close(); probeLink = null
+        ovenLink?.close(); ovenLink = null
         super.onDestroy()
     }
 
     override fun onStart() {
         super.onStart()
         started = true
-        connectProbes()
-        connectOven()
+        // Still connected if a cook was being watched in the background.
+        if (probeLink == null) connectProbes()
+        if (ovenLink == null) connectOven()
     }
 
     override fun onStop() {
+        // While a cook is watched (auto-stop), stay connected with the screen off or another app open.
+        if (CookWatch.running) { Diag.log("app", "in the background; still watching the cook"); super.onStop(); return }
         started = false
         probeLink?.close(); probeLink = null
         ovenLink?.close(); ovenLink = null
@@ -210,6 +232,11 @@ class MainActivity : Activity() {
 
     /** Sends the whole plan: each probe that's out of the dock, and the oven. */
     private fun startCooking() {
+        Problems.step("Start cooking: probes ${planProbeF.toList()} oven ${planOvenMode.label} $planOvenF, use ${use.toList()}")
+        reachedCooks.clear(); ovenAutoOff = false
+        if (autoStop && android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
         val d = device
         val sent = mutableListOf<String>()
         val skipped = mutableListOf<String>()
@@ -516,6 +543,7 @@ class MainActivity : Activity() {
         }
         if (!hadDevice || probeCards.isEmpty()) renderProbeArea() else probeCards.forEach { it.refresh() }
         refreshBottom()
+        checkAutoStop()
     }
 
     private fun renderProbeArea() {
@@ -685,6 +713,7 @@ class MainActivity : Activity() {
         }
         ovenCard?.refresh() ?: renderOvenArea()
         refreshBottom()
+        checkAutoStop()
     }
 
     private fun startGeLogin() {
@@ -920,7 +949,9 @@ class MainActivity : Activity() {
     private fun showMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
             menu.add(if (vault.celsius) "Show °F" else "Show °C")
+            menu.add(if (autoStop) "✓ Auto-stop at target" else "Auto-stop at target (off)")
             menu.add("Diagnostics")
+            menu.add("Problem reports")
             menu.add("Bluetooth recorder")
             if (vault.tmEmail != null) menu.add("Change ThermoMaven sign-in")
             menu.add(if (vault.geEmail != null || vault.geRefreshToken != null) "Change GE sign-in" else "Connect GE oven")
@@ -932,7 +963,15 @@ class MainActivity : Activity() {
                         vault.celsius = !vault.celsius; vault.put("unit.chosen", "1")
                         renderProbeArea(); renderOvenArea(); refreshBottom()
                     }
+                    "✓ Auto-stop at target", "Auto-stop at target (off)" -> {
+                        autoStop = !autoStop
+                        Problems.step("auto-stop ${if (autoStop) "on" else "off"}")
+                        toast(if (autoStop) "Auto-stop on: probes finish and the oven turns off at the target"
+                        else "Auto-stop off: the oven keeps going at the target")
+                        checkAutoStop()
+                    }
                     "Diagnostics" -> showDiagnostics()
+                    "Problem reports" -> showProblems()
                     "Bluetooth recorder" -> openBluetoothRecorder()
                     "Change ThermoMaven sign-in" -> askTmSignIn(null)
                     "Change GE sign-in", "Connect GE oven" -> askGeSignIn(null)
@@ -1046,6 +1085,78 @@ class MainActivity : Activity() {
     }
 
     /** The log, with Share (to send it to whoever is fixing things) and Clear. */
+    // ------------------------------------------------------------------ Auto-stop
+
+    /** After each report: finish the probes that hit their target, then the oven once all have. */
+    private fun checkAutoStop() {
+        try {
+            if (autoStop) runAutoStop()
+            updateWatch()
+        } catch (e: Exception) {
+            Problems.show(this, "Auto-stop had a problem", "Auto-stop › checking the probes", e,
+                extra = "probes: ${cloudSummary()}\noven: ${oven}\n\n" + Diag.text().takeLast(3000))
+        }
+    }
+
+    private fun runAutoStop() {
+        val probes = (0..1).map { probe(it) }
+        val plan = AutoStop.decide(probes, use, oven?.isOn == true, reachedCooks, ovenAutoOff)
+        if (plan.reachedNow.isEmpty() && !plan.ovenOff) return
+        val said = mutableListOf<String>()
+        val d = device
+        val client = tm
+        for (p in plan.reachedNow) {
+            reachedCooks += AutoStop.key(p)
+            val name = p.label ?: "Probe ${p.number}"
+            val temp = (p.current ?: p.target)?.let { fmt(Math.round(it / 10.0).toInt()) } ?: ""
+            said += "$name reached $temp".trim()
+            Diag.log("auto", "$name reached target (${p.current}/${p.target} ${p.state}); finishing its cook")
+            Problems.step("auto-stop: $name reached $temp")
+            if (d != null && client != null && p.cookUuid != null) tmIo.execute {
+                runCatching { client.send(ThermoMaven.finishCommand(d, p)) }.onFailure { Diag.error("auto", "finish $name", it) }
+            }
+        }
+        if (plan.ovenOff) {
+            val link = ovenLink
+            val ok = link?.turnOff() == true
+            Diag.log("auto", "all probes at target; oven off sent=$ok")
+            Problems.step("auto-stop: oven off ${if (ok) "sent" else "FAILED"}")
+            if (ok) { ovenAutoOff = true; said += "oven turned off" }
+            else said += "couldn't turn the oven off: turn it off yourself"
+        } else if (oven?.isOn == true && use[OVEN] && plan.reachedNow.isNotEmpty()) said += "oven stays on for the other probe"
+        val what = food?.name ?: "Cook"
+        val text = said.joinToString(" · ") + ". Take it out: the thermometer ends the cook once the probe is out."
+        CookWatch.alert(this, "✅ $what is done", text)
+        setStatus("✅ " + said.joinToString(" · "))
+        refreshBottom()
+    }
+
+    /** Keeps the app running in the background while something cooks (and auto-stop is on). */
+    private fun updateWatch() {
+        val cooking = (0..1).any { probe(it)?.isCooking == true } || oven?.isOn == true
+        if (autoStop && cooking) {
+            val targets = (0..1).mapNotNull { i -> probe(i)?.takeIf { use[i] && it.isCooking }?.target?.let { fmt(Math.round(it / 10.0).toInt()) } }
+            val text = if (targets.isEmpty()) "Oven on" else "Auto-stop at " + targets.joinToString(" / ") +
+                (if (use[OVEN] && oven?.isOn == true) ": oven off when done" else "")
+            if (!CookWatch.running || text != watchText) { watchText = text; CookWatch.start(this, text) }
+        } else if (CookWatch.running) {
+            CookWatch.stop(this)
+            if (!started) { probeLink?.close(); probeLink = null; ovenLink?.close(); ovenLink = null }
+        }
+    }
+
+    private var watchText = ""
+
+    private fun showProblems() {
+        val list = Problems.all(this)
+        if (list.isEmpty()) { toast("No problem reports"); return }
+        val titles = list.map { r -> r.lineSequence().firstOrNull { it.startsWith("WHERE") }?.removePrefix("WHERE: ") ?: "Report" }
+        AlertDialog.Builder(this).setTitle("Problem reports (tap one to copy)")
+            .setItems(titles.toTypedArray()) { _, i -> Problems.copy(this, list[i]) }
+            .setNeutralButton("Clear") { _, _ -> Problems.clear(this) }
+            .setNegativeButton("Close", null).show()
+    }
+
     private fun showDiagnostics() {
         Diag.log("app", "state: thermometer=${status.text} devices=${devices.size} probes=${devices.sumOf { it.probes.size }} " +
             "ovenSignedIn=${vault.geRefreshToken != null} oven=${oven?.let { "${it.online}/${it.stateHex}/${it.modeCode}/${it.targetF}" }} " +
@@ -1119,5 +1230,6 @@ class MainActivity : Activity() {
         private const val REQ_BLE = 8
         /** Index of the oven in [use]; 0 and 1 are the probes. */
         private const val OVEN = 2
+        private const val REQ_NOTIFY = 31
     }
 }

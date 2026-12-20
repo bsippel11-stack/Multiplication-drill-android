@@ -24,6 +24,24 @@ opens. Switch one off before **Start cooking** to leave it out, e.g. on the gril
 probe and no oven. Switching off doesn't stop something that's already running; **Stop
 everything** still stops it all.
 
+## Auto-stop at the target (2.3)
+
+On by default (**⋮ → Auto-stop at target** turns it off or on). When a probe reaches its target
+(the reading hits it, or the thermometer says Ready / Remove), its cook is finished and an alarm
+notification goes off. Once **every** probe in the cook has reached its target, the **oven is
+turned off**. With two probes, the oven stays on until the second one gets there. A probe or the
+oven switched off for this cook is left alone (e.g. grilling: the oven isn't touched).
+
+While something is cooking, Probity keeps running in the background (an ongoing "watching the
+cook" notification), so this works with the screen off or another app open. It stops when
+nothing is cooking. Allow notifications when asked, or the alarm is silent. The G2 still ends
+a cook only once the probe is out of the food.
+
+## Problem reports
+
+Crashes and errors are saved with WHERE / WHAT / WHY and shown on the next start with **Copy
+details**; **⋮ → Problem reports** keeps the last few (tap to copy).
+
 ## Bluetooth
 
 ThermoMaven doesn't publish how the G2 talks over Bluetooth, and the community projects only use

@@ -39,6 +39,8 @@ class GeLoginActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Problems.install(this)
+        Problems.step("GE sign-in screen opened")
         Diag.init(this)
         val email = intent.getStringExtra("email").orEmpty()
         val password = intent.getStringExtra("password").orEmpty()
