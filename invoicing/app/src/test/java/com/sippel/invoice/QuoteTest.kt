@@ -84,4 +84,16 @@ class QuoteTest {
         assert(ics.contains("visit for Water heater.\\nQuote #Q01152027-01")) { ics }
         assert(!ics.contains("1500") && !ics.contains("[job:")) { ics }
     }
+
+    @Test fun severalProductsMakeOneQuote() {
+        val inv = Quoting.invoice(listOf(
+            Quoting.Line("Water heater", "2400", "1157.25", "Rheem 50 gal gas"),
+            Quoting.Line("Sump pump", "650", "312.40", "Zoeller M53"),
+            Quoting.Line("Kohler toilet", "420", "229.00")))
+        assertEquals(Invoice.KINDS[0], inv.kind)
+        assertEquals(listOf("Water heater", "Sump pump", "Kohler toilet", ""), inv.items.map { it.description })
+        assertEquals("1698.65", inv.expenses)
+        assertEquals("Rheem 50 gal gas\nZoeller M53", inv.notes)
+        assertEquals("3470", Invoice.plain(Quoting.total(listOf(Quoting.Line("a", "2400", "0"), Quoting.Line("b", "1070", "0")))))
+    }
 }

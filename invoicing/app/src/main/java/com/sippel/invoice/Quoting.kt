@@ -1,0 +1,45 @@
+package com.sippel.invoice
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.math.BigDecimal
+
+/**
+ * Products priced for a quote that isn't made yet ("Add anything else"), kept until "Quote now".
+ * Saved on the phone, so they survive the app being closed in between.
+ */
+object Quoting {
+    data class Line(val description: String, val amount: String, val cost: String, val detail: String = "")
+
+    private const val PREFS = "quoting"
+
+    fun lines(c: Context): List<Line> {
+        val a = runCatching { JSONArray(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lines", "[]")) }
+            .getOrDefault(JSONArray())
+        return (0 until a.length()).map { a.getJSONObject(it) }.map {
+            Line(it.optString("d"), it.optString("a"), it.optString("c"), it.optString("n"))
+        }
+    }
+
+    private fun write(c: Context, lines: List<Line>) {
+        val a = JSONArray()
+        lines.forEach { a.put(JSONObject().put("d", it.description).put("a", it.amount).put("c", it.cost).put("n", it.detail)) }
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lines", a.toString()).apply()
+    }
+
+    fun add(c: Context, line: Line) = write(c, lines(c) + line)
+    fun drop(c: Context, index: Int) = write(c, lines(c).filterIndexed { i, _ -> i != index })
+    fun clear(c: Context) = write(c, emptyList())
+
+    fun total(lines: List<Line>): BigDecimal = lines.fold(BigDecimal.ZERO) { s, l -> s + (Invoice.money(l.amount) ?: BigDecimal.ZERO) }
+
+    /** The quote: one line per product, the costs (parts with tax) added up as expenses, details in the notes. */
+    fun invoice(lines: List<Line>): Invoice {
+        val items = lines.map { Item(it.description, it.amount) }
+        val padded = items + List((Invoice.MIN_ITEMS - items.size).coerceAtLeast(0)) { Item() }
+        val cost = lines.fold(BigDecimal.ZERO) { s, l -> s + (Invoice.money(l.cost) ?: BigDecimal.ZERO) }
+        return Invoice(kind = Invoice.KINDS[0], items = padded, expenses = Invoice.plain(cost),
+            notes = lines.map { it.detail }.filter { it.isNotBlank() }.joinToString("\n"))
+    }
+}

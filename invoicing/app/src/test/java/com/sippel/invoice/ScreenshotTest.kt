@@ -46,6 +46,7 @@ class ScreenshotTest {
             Parts.Shop.HOME_DEPOT, 1849.0, System.currentTimeMillis(), "Rheem 50 gal gas, power vent water heater"))
         Parts.saveLink(app, Parts.FAVORITE + "1/2 in. SharkBite coupling", Parts.Link("https://www.homedepot.com/p/2", "SharkBite 1/2 in.",
             Parts.Shop.HOME_DEPOT, 8.98, System.currentTimeMillis(), "1/2 in. SharkBite coupling"))
+        Quoting.add(app, Quoting.Line("Water heater", "2400", "1157.25")); Quoting.add(app, Quoting.Line("Sump pump", "650", "312.40"))
         call("partsScreen", null); shoot(a, "parts")
     }
 

@@ -476,6 +476,8 @@ class PriceActivity : Activity() {
             color?.let { setTextColor(it) }
             setPadding(0, dp(3), 0, dp(3))
         }
+        // The price, your labor and what to do next come first (right after "Use it"); the parts list is below.
+        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for ((i, p) in priced.withIndex()) {
             p ?: continue
             val row = LinearLayout(this).apply {
@@ -491,16 +493,18 @@ class PriceActivity : Activity() {
                     "${Parts.money(p.each)}${if (p.part.qty > 1) " each = ${Parts.money(p.each * p.part.qty)}" else ""}" +
                         (p.shop?.let { " · ${it.title}" } ?: ""), 15f))
             if (p.title.isNotBlank() && p.title != "skipped") row.addView(text(p.title, 12f))
-            col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            details.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
-        col.addView(text("Tap a part to pick a different product.", 13f))
-        col.addView(text("Parts: ${Parts.money(t.subtotal)}", 16f), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        col.addView(text("Tax ${trim(rate)}%: ${Parts.money(t.tax)}", 16f))
-        col.addView(text("Cost with tax: ${Parts.money(t.total)}", 18f, bold = true))
+        details.addView(text("Tap a part to pick a different product.", 13f))
+        details.addView(text("Parts: ${Parts.money(t.subtotal)}", 16f), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        details.addView(text("Tax ${trim(rate)}%: ${Parts.money(t.tax)}", 16f))
 
-        // Markup: one line on the invoice for the whole category, cost rounded up plus markup.
+        col.addView(text("Parts cost with tax: ${Parts.money(t.total)}", 18f, bold = true))
+
+        // Labor (the markup): one line on the quote for the whole category, parts cost rounded up plus labor.
         val category = heading
-        col.addView(text("Markup for $category", 15f, bold = true, color = brand), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        col.addView(text("Your labor for $category", 15f, bold = true, color = brand), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        col.addView(text("Added on top of the parts cost. Remembered for $category next time.", 13f))
         val saved = Parts.markup(this, category)
         var percent = saved?.percent ?: true
         val markRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -530,7 +534,7 @@ class PriceActivity : Activity() {
             }
             val (cost, price) = sell()
             priceText.text = "$category: $$price"
-            priceNote.text = "Cost $$cost (rounded up) + markup ${markup()?.toString() ?: "0"} = $$price. One line on the invoice."
+            priceNote.text = "Parts $$cost (rounded up) + labor ${markup()?.toString() ?: "0"} = $$price. One line on the quote."
         }
         pct.setOnClickListener { percent = true; redraw() }
         dol.setOnClickListener { percent = false; redraw() }
@@ -541,25 +545,32 @@ class PriceActivity : Activity() {
         })
         redraw()
 
-        fun done(action: String) {
+        fun done(action: String, more: Boolean = false) {
             markup()?.let { Parts.setMarkup(this, category, it) }
             val (cost, price) = sell()
+            Problems.step("priced $category: $$price (${if (more) "add something else" else action})")
             setResult(RESULT_OK, Intent().putExtra(RESULT_DESCRIPTION, category).putExtra(RESULT_AMOUNT, price.toString())
-                .putExtra(RESULT_COST, cost.toString()).putExtra(RESULT_DETAIL, describe).putExtra(RESULT_ACTION, action))
+                .putExtra(RESULT_COST, cost.toString()).putExtra(RESULT_DETAIL, describe).putExtra(RESULT_ACTION, action)
+                .putExtra(RESULT_MORE, more))
             finish()
         }
         fun add(b: Button) = col.addView(b, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(8) })
+        val already = intent.getIntExtra(EXTRA_IN_QUOTE, 0)
         if (intent.getBooleanExtra(EXTRA_FOR_JOB, false)) {
             add(button("Add to the quote", filled = true) { done(ACTION_LINE) })
+            add(button("➕ Add to the quote, then add something else", filled = false) { done(ACTION_LINE, more = true) })
             add(button("Add the cost to the job's expenses", filled = false) { done(ACTION_EXPENSES) })
         } else {
-            add(button("Create a quote", filled = true) { done(ACTION_QUOTE) })
+            add(button("✓ Quote now" + if (already > 0) " (with the ${already + 1} items)" else "", filled = true) { done(ACTION_QUOTE) })
+            add(button("➕ Add anything else", filled = false) { done(ACTION_QUOTE, more = true) })
         }
         add(button("Pick different products", filled = false) {
             Parts.forget(this, parts.map { it.key }.filterNot { it.startsWith(Parts.FAVORITE) })
             restart()
         })
         add(button("Done", filled = false) { finish() })
+        col.addView(text("What's in it", 15f, bold = true, color = brand), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        col.addView(details)
     }
 
     /** Picks a different product for one line, then back to the total. */
@@ -627,6 +638,10 @@ class PriceActivity : Activity() {
         const val RESULT_COST = "cost"
         const val RESULT_DETAIL = "detail"
         const val ACTION_QUOTE = "quote"
+        /** true: keep this line and go back to pick another product (the quote is made later). */
+        const val RESULT_MORE = "more"
+        /** How many lines are already waiting for the quote (for the button's wording). */
+        const val EXTRA_IN_QUOTE = "inQuote"
         const val ACTION_LINE = "line"
         const val ACTION_EXPENSES = "expenses"
         const val ACTION_NEW = "new"

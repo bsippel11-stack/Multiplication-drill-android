@@ -623,6 +623,15 @@ class MainActivity : Activity() {
         show({ jobScreen(id) })
     }
 
+    /** Makes the quote from everything priced so far: one line each, their costs added up as the job's expenses. */
+    private fun quoteNow() {
+        val lines = Quoting.lines(this)
+        if (lines.isEmpty()) return
+        val inv = Quoting.invoice(lines)
+        Quoting.clear(this)
+        startQuote(inv)
+    }
+
     /**
      * Parts & prices: price a water heater, disposal or sump pump with its fittings, or any part
      * on your list (search it), or add one. [forJob]: the job to put the cost on.
@@ -635,6 +644,33 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION") startActivityForResult(i, REQ_PRICE)
         }
         fun intent(mode: String) = Intent(this, PriceActivity::class.java).putExtra(PriceActivity.EXTRA_MODE, mode)
+            .putExtra(PriceActivity.EXTRA_IN_QUOTE, if (forJob == null) Quoting.lines(this).size else 0)
+        val waiting = if (forJob == null) Quoting.lines(this) else emptyList()
+        if (waiting.isNotEmpty()) {
+            header("On the quote so far")
+            val c = card()
+            for ((i, l) in waiting.withIndex()) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                row.addView(label("${l.description}  ·  $${l.amount}", 16f), LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(Button(this).apply {
+                    text = "✕"
+                    setOnClickListener {
+                        confirm("Take ${l.description} off the quote?", "Take off") { Quoting.drop(this@MainActivity, i); current() }
+                    }
+                }, LinearLayout.LayoutParams(dp(48), dp(48)))
+                c.addView(row)
+            }
+            c.addView(label("Total: ${Invoice.dollars(Quoting.total(waiting))}", 16f, bold = true))
+            col.addView(c, lp(top = 4))
+            col.addView(button("✓ Quote now (${waiting.size} item${if (waiting.size == 1) "" else "s"})", filled = true) { quoteNow() },
+                LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(8) })
+            col.addView(button("Start over", filled = false) {
+                confirm("Clear the ${waiting.size} item${if (waiting.size == 1) "" else "s"} waiting for the quote?", "Clear") {
+                    Quoting.clear(this); current()
+                }
+            }, lp(top = 4))
+            col.addView(label("Or add anything else below.", 13f))
+        }
         header("Price with fittings and tax")
         for ((i, p) in Parts.PRODUCTS.withIndex()) {
             val extras = p.extras.joinToString(", ") { (if (it.qty > 1) "${it.qty} × " else "") + it.name }
@@ -687,11 +723,14 @@ class MainActivity : Activity() {
         val cost = data.getStringExtra(PriceActivity.RESULT_COST) ?: amount
         val detail = data.getStringExtra(PriceActivity.RESULT_DETAIL).orEmpty()
         val id = priceJob
-        val items = listOf(Item(desc, amount)) + List(Invoice.MIN_ITEMS - 1) { Item() }
-        // Priced parts only ever make a quote.
-        if (action == PriceActivity.ACTION_QUOTE || id == null) {
-            startQuote(Invoice(kind = Invoice.KINDS[0], items = items, expenses = cost,
-                notes = detail.takeIf { !it.equals(desc, true) }.orEmpty()))
+        val more = data.getBooleanExtra(PriceActivity.RESULT_MORE, false)
+        // Priced parts only ever make a quote. Each priced product waits in the list until "Quote now".
+        if (id == null) {
+            Quoting.add(this, Quoting.Line(desc, amount, cost, detail.takeIf { !it.equals(desc, true) }.orEmpty()))
+            if (more) {
+                current() // the parts screen again, now listing what's on the quote
+                toast("Added $desc: $$amount. Pick the next one.")
+            } else quoteNow()
             return
         }
         leaving?.invoke()
@@ -715,7 +754,7 @@ class MainActivity : Activity() {
         store.put(job.copy(invoice = next, updated = System.currentTimeMillis()))
         if (job.pdfAt > 0) Sync.schedule(this)
         leaving = null
-        goBack()
+        if (more) current() else goBack()
         toast(if (action == PriceActivity.ACTION_EXPENSES) "Added $$cost to expenses" else "Added $desc: $$amount")
     }
 
@@ -1062,7 +1101,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(4) })
         val quick = hrow()
         quick.addView(button("⛽ Gas", filled = false) { show({ logScreen(LogKind.GAS, null) }) }, LinearLayout.LayoutParams(0, dp(52), 1f))
-        quick.addView(button("🔧 Car repair", filled = false) { show({ logScreen(LogKind.REPAIR, null) }) },
+        quick.addView(button("🔧 Car", filled = false) { show({ logScreen(LogKind.REPAIR, null) }) },
             LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
         quick.addView(button("🚗 Trip", filled = false) { startErrand() },
             LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })

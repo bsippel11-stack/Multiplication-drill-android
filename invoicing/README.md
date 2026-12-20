@@ -72,3 +72,9 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 
 ## v2.26: turning the phone no longer resets screens
 - Every activity handles rotation itself (`configChanges`), so a part search, a price check or a half-typed invoice stays put. Tested in `RotationTest`.
+
+## v2.27: several products on one quote, labor, Car button
+- After a price check: "✓ Quote now" or "➕ Add anything else". Added products wait on the Parts & prices screen ("On the quote so far", ✕ to take one off, Start over) until Quote now makes one quote with a line per product; their parts costs add up as the job's expenses (`Quoting.kt`).
+- From a job: "Add to the quote, then add something else" keeps you on Parts & prices.
+- The price check shows the price, **Your labor** (was Markup; still % or $ added, remembered per category) and the buttons first, right after "Use it"; the parts list is under "What's in it".
+- Expenses: the Car repair button is now "🔧 Car" (fits on one line).
