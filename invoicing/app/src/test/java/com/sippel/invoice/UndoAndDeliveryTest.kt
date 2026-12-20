@@ -100,4 +100,16 @@ class UndoAndDeliveryTest {
             assertTrue(msg.contains("Rheem 50 gal") && msg.contains("Your order is delayed"))
         }
     }
+
+    @Test fun quotesAreUpcomingNotPast() {
+        val today = 1_000_000_000L
+        val q = Invoice.KINDS[0]; val inv = Invoice.KINDS[1]
+        val soon = Job(id = "soon", invoice = Invoice(kind = inv), visitAt = today + 3600_000)
+        val later = Job(id = "later", invoice = Invoice(kind = q), visitAt = today + 86_400_000)
+        val quoteNoVisit = Job(id = "qnv", invoice = Invoice(kind = q), created = today - 5)
+        val oldInvoice = Job(id = "old", invoice = Invoice(kind = inv), visitAt = today - 86_400_000)
+        val plainInvoice = Job(id = "plain", invoice = Invoice(kind = inv), created = today - 5)
+        val up = MainActivity.upcomingJobs(listOf(oldInvoice, quoteNoVisit, later, plainInvoice, soon), today)
+        assertEquals(listOf("soon", "later", "qnv"), up.map { it.id })
+    }
 }

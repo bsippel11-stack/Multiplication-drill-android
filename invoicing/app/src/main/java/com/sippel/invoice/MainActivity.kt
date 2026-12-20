@@ -281,14 +281,20 @@ class MainActivity : Activity() {
             "🧾 Expenses" to { show({ historyScreen() }) })
 
         val today = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis
-        val upcoming = store.jobs().filter { it.visitAt >= today }.sortedBy { it.visitAt }
+        // Visits from today on, and every quote (work not done yet), scheduled or not.
+        val upcoming = upcomingJobs(store.jobs(), today)
         if (upcoming.isNotEmpty()) {
             header("Upcoming jobs")
-            for (j in upcoming.take(30)) {
+            for (j in upcoming.take(40)) {
                 val inv = j.invoice
                 val c = card()
-                c.addView(label("📅 " + java.text.SimpleDateFormat("EEE MMM d, h:mm a", java.util.Locale.US).format(java.util.Date(j.visitAt)), 15f, bold = true)
-                    .apply { setTextColor(brand) })
+                val quote = inv.kind == Invoice.KINDS[0]
+                val whenText = when {
+                    j.visitAt >= today -> "📅 " + java.text.SimpleDateFormat("EEE MMM d, h:mm a", java.util.Locale.US).format(java.util.Date(j.visitAt))
+                    j.visitAt > 0 -> "📅 Visit was " + java.text.SimpleDateFormat("EEE MMM d", java.util.Locale.US).format(java.util.Date(j.visitAt))
+                    else -> "📅 No visit scheduled yet"
+                } + if (quote) "  ·  📋 Quote" else ""
+                c.addView(label(whenText, 15f, bold = true).apply { setTextColor(brand) })
                 c.addView(label("#${j.shownNumber()}  " + inv.name.ifBlank { "(no name yet)" }, 16f, bold = true))
                 val work = inv.combinedLines().map { it.first }.filter { it.isNotBlank() }.joinToString(", ")
                 val sub = listOf(work, inv.street.trim()).filter { it.isNotBlank() }.joinToString(" · ")
@@ -299,8 +305,9 @@ class MainActivity : Activity() {
         }
 
         header("Jobs")
-        val jobs = store.jobs()
-        if (jobs.isEmpty()) {
+        val shown = upcoming.take(40).map { it.id }.toSet()
+        val jobs = store.jobs().filter { it.id !in shown }
+        if (store.jobs().isEmpty()) {
             col.addView(label("No jobs yet. Tap an address in a text and pick \"Sippel Plumbing\", or tap + New invoice.", 15f))
         }
         for (j in jobs.take(60)) {
@@ -636,7 +643,8 @@ class MainActivity : Activity() {
     /** An upcoming job opened from home: you're there to do the work, so a quote becomes the invoice. */
     private fun openUpcoming(id: String) {
         val j = store.job(id) ?: return
-        if (j.invoice.kind == Invoice.KINDS[0]) {
+        // Only once there's a visit: a quote with no visit yet is still being worked out.
+        if (j.invoice.kind == Invoice.KINDS[0] && j.visitAt > 0) {
             store.put(j.copy(invoice = j.invoice.copy(kind = Invoice.KINDS[1]), updated = System.currentTimeMillis()))
             toast("Now an invoice (#${store.job(id)?.shownNumber()}). Tap Quote at the top to change it back.")
         }
@@ -2158,6 +2166,14 @@ class MainActivity : Activity() {
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     companion object {
+        /** Visits from [today] on (soonest first), then quotes: those with a past visit, then unscheduled, newest first. */
+        fun upcomingJobs(jobs: List<Job>, today: Long): List<Job> {
+            val quote = { j: Job -> j.invoice.kind == Invoice.KINDS[0] }
+            val visits = jobs.filter { it.visitAt >= today }.sortedBy { it.visitAt }
+            val quotes = jobs.filter { quote(it) && it.visitAt < today }.sortedByDescending { maxOf(it.visitAt, it.created) }
+            return visits + quotes
+        }
+
         const val EXTRA_JOB = "job"
         /** With EXTRA_JOB: ask for the visit's day and time right away (a quote started from a text). */
         const val EXTRA_SCHEDULE = "schedule"

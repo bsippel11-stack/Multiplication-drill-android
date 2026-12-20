@@ -103,3 +103,7 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 - **🕒 Text the customer a few times to pick**: pick several days/times (that day's bookings shown), then one text lists them numbered. Schedule visit then offers "Which time did they pick?"
 - **↩ Undo / Recently deleted** (home): deleted jobs, expenses, receipts and trips stay for a week. Tick which to bring back. Their Google Sheet rows aren't taken out until an hour after deleting.
 - Needs the updated sheet script (paste, Save, Deploy › Manage deployments › New version, allow Gmail access).
+
+## v2.32: quotes are in Upcoming jobs
+- Every quote shows under **Upcoming jobs** (marked 📋 Quote), not in the Jobs list below: scheduled ones by visit day, then quotes with no visit yet ("No visit scheduled yet"), newest first.
+- Opening a quote with no visit keeps it a quote. Once it has a visit, opening it from Upcoming still makes it the invoice, as before.
