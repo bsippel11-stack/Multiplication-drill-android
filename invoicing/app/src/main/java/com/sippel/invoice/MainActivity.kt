@@ -1386,13 +1386,13 @@ class MainActivity : Activity() {
         else -> "Their number goes in."
     }
 
-    // ---- The visit picker: a strip of days, times as buttons, and what's already booked ----
+    // ---- The visit picker: day and time dropdowns over everything already on your calendars ----
 
     /**
-     * A small day/time picker: the next three weeks as a strip (with how many bookings each day
-     * has), half-hour times 7 AM–5:30 PM (booked ones in red), and the appointments already in
-     * your calendar (Settings, e.g. Brachaett) and Upcoming jobs. [earliest]: no day before it.
-     * [extra]: more to show as booked (e.g. times already offered).
+     * A small day/time picker: a day dropdown (with how much is booked that day), a time dropdown
+     * (half hours 7 AM–6 PM, booked ones marked), and under them everything coming up on the
+     * phone's calendars (personal things too) and Upcoming jobs, to schedule around.
+     * [earliest]: no day before it. [extra]: more to show as booked (e.g. times already offered).
      */
     private fun pickSlot(title: String, jobId: String, earliest: java.time.LocalDate, initial: Long?,
                          extra: List<JobCalendar.Busy> = emptyList(), onCancel: () -> Unit = {}, then: (Long) -> Unit) {
@@ -1401,106 +1401,125 @@ class MainActivity : Activity() {
         val first = if (earliest.isAfter(today)) earliest else today
         fun startOf(d: java.time.LocalDate) = d.atStartOfDay(zone).toInstant().toEpochMilli()
         val from = startOf(today)
-        val to = startOf(today.plusDays(90))
+        val to = startOf(today.plusDays(120))
         val minutes = settings.visitMinutes
-        val calName = JobCalendar.norm(settings.calendarName)
+        val workCal = JobCalendar.norm(settings.calendarName)
         val ownEvent = store.job(jobId)?.eventId ?: 0
         val fromCalendar = runCatching { JobCalendar.busy(this, from, to, ownEvent) }.getOrDefault(emptyList())
-        // Shown in the list: your work calendar and the app's own visits. Every calendar counts for clashes.
-        fun withVisits(cal: List<JobCalendar.Busy>): List<JobCalendar.Busy> {
-            val ids = cal.map { it.eventId }.toSet()
-            val visits = store.jobs().filter { it.id != jobId && it.visitAt in from until to && (it.eventId == 0L || it.eventId !in ids) }
-                .map { JobCalendar.Busy(it.visitAt, it.visitAt + minutes * 60_000L,
-                    (if (it.number.isNotEmpty()) "#${it.shownNumber()} " else "") + it.invoice.name.ifBlank { "(no name yet)" }, "Upcoming jobs", it.eventId) }
-            return (cal + visits + extra).sortedBy { it.start }
-        }
-        val booked = withVisits(fromCalendar.filter { JobCalendar.norm(it.where) == calName })
-        val clashes = withVisits(fromCalendar)
-        val hm = SimpleDateFormat("h:mm", Locale.US)
+        val ids = fromCalendar.map { it.eventId }.toSet()
+        val visits = store.jobs().filter { it.id != jobId && it.visitAt in from until to && (it.eventId == 0L || it.eventId !in ids) }
+            .map { JobCalendar.Busy(it.visitAt, it.visitAt + minutes * 60_000L,
+                (if (it.number.isNotEmpty()) "#${it.shownNumber()} " else "") + it.invoice.name.ifBlank { "(no name yet)" }, "Upcoming jobs", it.eventId) }
+        // Everything: work and personal calendars, and the app's own visits.
+        val booked = (fromCalendar + visits + extra).sortedBy { it.start }
         val hma = SimpleDateFormat("h:mm a", Locale.US)
         val dayName = java.time.format.DateTimeFormatter.ofPattern("EEE MMM d", Locale.US)
-        var day = initial?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }?.takeIf { !it.isBefore(first) } ?: first
+        fun onDay(d: java.time.LocalDate) = booked.filter { it.start < startOf(d.plusDays(1)) && it.end > startOf(d) }
+        fun clash(at: Long) = booked.firstOrNull { it.start < at + minutes * 60_000L && it.end > at }
+
+        val initialAt = initial?.takeIf { it >= startOf(first) }
+        var day = initialAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: first
+        var minuteOfDay = initialAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).let { z -> z.hour * 60 + z.minute } } ?: 9 * 60
         Problems.step("visit picker: $title, from $first")
 
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(4), dp(14), dp(4)) }
-        val dayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val dayScroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(dayRow) }
-        val dayLabel = label("", 15f, bold = true)
-        val times = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), dp(4)) }
+        fun spinner() = android.widget.Spinner(this, android.widget.Spinner.MODE_DROPDOWN)
+        val daySpin = spinner()
+        val timeSpin = spinner()
+        val note = label("", 13f)
+        box.addView(label("Day", 12f).apply { alpha = 0.7f })
+        box.addView(daySpin, LinearLayout.LayoutParams(-1, dp(48)))
+        box.addView(label("Time", 12f).apply { alpha = 0.7f })
+        box.addView(timeSpin, LinearLayout.LayoutParams(-1, dp(48)))
+        box.addView(note)
+        box.addView(label("📅 Coming up on your calendar", 15f, bold = true).apply { setTextColor(brand); setPadding(dp(4), dp(14), dp(4), dp(2)) })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(dayScroll)
-        box.addView(dayLabel, lp(top = 8))
-        box.addView(times)
-        box.addView(label("📅 Already booked (${settings.calendarName})", 14f, bold = true).apply { setTextColor(brand) }, lp(top = 12))
         box.addView(list)
-        lateinit var dialog: AlertDialog
-        fun onDay(list: List<JobCalendar.Busy>, d: java.time.LocalDate) =
-            list.filter { it.start < startOf(d.plusDays(1)) && it.end > startOf(d) }
 
-        fun chip(text: String, on: Boolean, warn: Boolean, click: () -> Unit) = Button(this).apply {
-            this.text = text; isAllCaps = false; textSize = 13f
-            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-            setPadding(dp(4), dp(6), dp(4), dp(6))
-            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(if (on) brand else if (warn) 0x33E53935 else soft) }
-            setTextColor(if (on) Color.WHITE else if (warn) 0xFFB00020.toInt() else Color.BLACK)
-            setOnClickListener { click() }
+        // Days: the next 60 from the first allowed, then "Other day…" for a later one.
+        var days = (0L until 60L).map { first.plusDays(it) }
+        fun dayText(d: java.time.LocalDate): String {
+            val n = onDay(d).size
+            return d.format(dayName) + (if (d == today) " (today)" else "") + if (n > 0) "  ·  $n on calendar" else "  ·  free"
         }
-        fun pick(at: Long) { dialog.dismiss(); then(at) }
-
-        lateinit var draw: () -> Unit
-        draw = {
-            dayRow.removeAllViews()
-            var selected: View? = null
-            for (i in 0 until 21) {
-                val d = first.plusDays(i.toLong())
-                val n = onDay(booked, d).size
-                val c = chip("${d.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.US)}\n${d.monthValue}/${d.dayOfMonth}\n" +
-                    (if (n > 0) "•".repeat(n.coerceAtMost(4)) else " "), d == day, false) { day = d; draw() }
-                if (d == day) selected = c
-                dayRow.addView(c, LinearLayout.LayoutParams(dp(54), -2).apply { marginEnd = dp(4) })
-            }
-            dayRow.addView(chip("📅\nOther\nday", day.isAfter(first.plusDays(20)), false) {
-                DatePickerDialog(this, { _, y, m, d -> day = java.time.LocalDate.of(y, m + 1, d); draw() },
-                    day.year, day.monthValue - 1, day.dayOfMonth).apply { datePicker.minDate = startOf(first) }.show()
-            }, LinearLayout.LayoutParams(dp(58), -2))
-            selected?.let { v -> dayScroll.post { dayScroll.smoothScrollTo((v.left - dp(60)).coerceAtLeast(0), 0) } }
-
-            val dayBooked = onDay(booked, day)
-            dayLabel.text = day.format(dayName) + if (dayBooked.isEmpty()) " · nothing booked" else " · ${dayBooked.size} booked"
-            times.removeAllViews()
+        // Times: half hours 7:00 AM–6:00 PM, then "Other time…".
+        var slots = listOf<Int>()
+        lateinit var drawList: () -> Unit
+        lateinit var drawTimes: () -> Unit
+        fun showNote() {
+            val at = startOf(day) + minuteOfDay * 60_000L
+            val c = clash(at)
+            note.text = if (c == null) "✓ Nothing else then" else "⚠ Overlaps: ${hma.format(Date(c.start))}–${hma.format(Date(c.end))} ${c.title}"
+            note.setTextColor(if (c == null) 0xFF2E7D32.toInt() else 0xFFB00020.toInt())
+        }
+        fun drawDays() {
+            if (day !in days) days = (days + day).sorted()
+            val items = days.map { dayText(it) } + "📅 Other day…"
+            daySpin.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
+            daySpin.setSelection(days.indexOf(day), false)
+        }
+        drawTimes = {
             val now = System.currentTimeMillis()
-            val slots = (14 until 36).map { startOf(day) + it * 30 * 60_000L }.filter { it > now }
-            for (row in slots.chunked(4)) {
-                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                times.addView(r, lp(top = 4))
-                for (at in row) {
-                    val clash = clashes.any { it.start < at + minutes * 60_000L && it.end > at }
-                    r.addView(chip(hm.format(Date(at)) + if (at % (12 * 3600_000L) == 0L) "" else "", false, clash) { pick(at) },
-                        LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(4) })
-                }
-                repeat(4 - row.size) { r.addView(View(this), LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(4) }) }
-            }
-            times.addView(chip(if (slots.isEmpty()) "🕒 Pick a time" else "🕒 Other time…", false, false) {
-                android.app.TimePickerDialog(this, { _, h, m -> pick(startOf(day) + (h * 60L + m) * 60_000L) }, 9, 0, false).show()
-            }, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(4) })
-            if (slots.isNotEmpty()) times.addView(label("Morning times are AM, 12:00 on are PM. Red = already booked.", 11f).apply { alpha = 0.7f })
-
-            list.removeAllViews()
-            val upcoming = booked.filter { it.end > now }.groupBy { java.time.Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() }
-                .toSortedMap().entries.take(14)
-            if (upcoming.isEmpty()) list.addView(label("Nothing booked in the next 3 months.", 13f))
-            for ((d, items) in upcoming) {
-                list.addView(label(d.format(dayName) + if (d == day) "  ◀" else "", 13f, bold = true).apply {
-                    setPadding(dp(4), dp(6), dp(4), 0)
-                    if (d == day) setTextColor(brand)
-                    if (!d.isBefore(first)) setOnClickListener { day = d; draw() }
-                })
-                for (b in items) list.addView(label("   ${hma.format(Date(b.start))}–${hma.format(Date(b.end))}  ${b.title}", 13f).apply { maxLines = 2 })
+            slots = ((14..36).map { it * 30 } + minuteOfDay).distinct().sorted().filter { startOf(day) + it * 60_000L > now }
+            if (minuteOfDay !in slots) minuteOfDay = slots.firstOrNull() ?: minuteOfDay
+            val items = slots.map { m ->
+                val at = startOf(day) + m * 60_000L
+                hma.format(Date(at)) + (clash(at)?.let { "  ·  busy: ${it.title.take(28)}" } ?: "")
+            } + "🕒 Other time…"
+            timeSpin.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
+            slots.indexOf(minuteOfDay).takeIf { it >= 0 }?.let { timeSpin.setSelection(it, false) }
+            showNote()
+        }
+        daySpin.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                if (pos < days.size) {
+                    if (days[pos] != day) { day = days[pos]; drawTimes(); drawList() }
+                } else DatePickerDialog(this@MainActivity, { _, y, m, d ->
+                    day = java.time.LocalDate.of(y, m + 1, d); drawDays(); drawTimes(); drawList()
+                }, day.year, day.monthValue - 1, day.dayOfMonth).apply {
+                    datePicker.minDate = startOf(first)
+                    setOnDismissListener { daySpin.setSelection(days.indexOf(day), false) }
+                }.show()
             }
         }
-        draw()
-        dialog = AlertDialog.Builder(this).setTitle(title)
+        timeSpin.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                if (pos < slots.size) { minuteOfDay = slots[pos]; showNote() }
+                else android.app.TimePickerDialog(this@MainActivity, { _, h, m -> minuteOfDay = h * 60 + m; drawTimes() },
+                    minuteOfDay / 60, minuteOfDay % 60, false).apply {
+                    setOnDismissListener { slots.indexOf(minuteOfDay).takeIf { it >= 0 }?.let { timeSpin.setSelection(it, false) } }
+                }.show()
+            }
+        }
+
+        drawList = {
+            list.removeAllViews()
+            val now = System.currentTimeMillis()
+            val upcoming = booked.filter { it.end > now }
+                .groupBy { java.time.Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() }.toSortedMap().entries.take(21)
+            if (!JobCalendar.allowed(this)) list.addView(label("Calendar access is off, so only Upcoming jobs show here.", 13f))
+            if (upcoming.isEmpty()) list.addView(label("Nothing on your calendar in the next 4 months.", 13f))
+            for ((d, items) in upcoming) {
+                val picked = d == day
+                list.addView(label(d.format(dayName) + if (picked) "  ◀ this day" else "", 14f, bold = true).apply {
+                    setPadding(dp(4), dp(8), dp(4), 0)
+                    if (picked) setTextColor(brand)
+                    if (!d.isBefore(first)) setOnClickListener { day = d; drawDays(); drawTimes(); drawList() }
+                })
+                for (bk in items) {
+                    val other = JobCalendar.norm(bk.where) != workCal && bk.where != "Upcoming jobs" && bk.where.isNotBlank()
+                    list.addView(label("   ${hma.format(Date(bk.start))}–${hma.format(Date(bk.end))}  ${bk.title}" +
+                        if (other) "  (${bk.where})" else "", 14f).apply { maxLines = 2; if (picked) setTextColor(brand) })
+                }
+            }
+        }
+
+        drawDays(); drawTimes(); drawList()
+        AlertDialog.Builder(this).setTitle(title)
             .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Use this time") { _, _ -> then(startOf(day) + minuteOfDay * 60_000L) }
             .setNegativeButton("Cancel") { _, _ -> onCancel() }
             .setOnCancelListener { onCancel() }
             .show()
