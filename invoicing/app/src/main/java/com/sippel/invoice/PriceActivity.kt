@@ -25,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.util.Locale
 
 /**
@@ -144,10 +145,20 @@ class PriceActivity : Activity() {
     private fun browse(url: String) {
         title.text = "Store website"
         info.text = "Pick your store on the site (Home Depot: top of the page). The app uses that store's prices."
-        setButtons("Done" to { finish() })
+        setButtons("Done" to { saveStore(); finish() })
         cover.visibility = View.GONE
         web.loadUrl(url)
     }
+
+    /** Reads the Home Depot store picked on the site (its cookie) into Settings, for Claude. */
+    private fun saveStore() {
+        val s = Parts.homeDepotStore(android.webkit.CookieManager.getInstance().getCookie("https://www.homedepot.com")) ?: return
+        settings.homeDepotStore = s.first + (if (s.second.isNotBlank()) " ${s.second}" else "")
+        Problems.step("Home Depot store: ${s.first}")
+        Toast.makeText(this, "Your Home Depot: ${s.first}", Toast.LENGTH_LONG).show()
+    }
+
+    private fun readStock(got: (Parts.Stock) -> Unit) = web.evaluateJavascript(Parts.STOCK_SCRIPT) { got(Parts.parseStock(it)) }
 
     /** Asks the tax rate the first time; McHenry County's is filled in. */
     private fun withTax(then: () -> Unit) {
@@ -244,7 +255,7 @@ class PriceActivity : Activity() {
         val key = settings.claudeKey
         val model = settings.claudeModel
         Thread {
-            val r = runCatching { PartFinder.find(key, model, said) }
+            val r = runCatching { PartFinder.find(key, model, said, homeStore = settings.homeDepotStore) }
             main.post {
                 if (isFinishing || isDestroyed) return@post
                 val answer = r.getOrNull()
@@ -292,6 +303,13 @@ class PriceActivity : Activity() {
     /** Opens what Claude found to read today's price (Use this product), as one part. */
     private fun usePick(pick: PartFinder.Pick, wish: Parts.Wish) {
         restoreCover()
+        // Replacing one product of a longer list (it was discontinued): only that one changes.
+        replacing?.let { i ->
+            replacing = null
+            if (pick.delivery.isNotBlank()) { arrives = pick.delivery; orderStore = pick.store; orderUrl = pick.url }
+            find(i, pick.shop ?: wish.shop ?: Parts.Shop.HOME_DEPOT, pick)
+            return
+        }
         val name = pick.name.ifBlank { wish.name }
         val shop = pick.shop ?: wish.shop ?: Parts.Shop.ONLINE
         val partKey = Parts.FAVORITE + name
@@ -331,6 +349,7 @@ class PriceActivity : Activity() {
             }
             card.addView(text(p.name.ifBlank { wish.name }, 16f, bold = true))
             card.addView(text(listOfNotNull(p.store.ifBlank { null }, p.price?.let { "about " + Parts.money(it) }).joinToString(" · "), 15f))
+            if (p.stock.isNotBlank()) card.addView(text("📦 " + p.stock, 13f))
             if (p.note.isNotBlank()) card.addView(text(p.note, 13f))
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(button("Use this", filled = true) { usePick(p, wish) }, LinearLayout.LayoutParams(0, dp(46), 1f))
@@ -409,10 +428,21 @@ class PriceActivity : Activity() {
         load(link.url) { found ->
             val price = found?.price
             if (price != null) {
-                Parts.saveLink(this, part.key, link.copy(price = price, at = System.currentTimeMillis(),
-                    title = found.title.ifBlank { link.title }, name = link.name.ifBlank { part.name }))
-                priced[i] = Parts.Priced(part, price, found.title.ifBlank { link.title }, shop)
-                next()
+                // Stock loads after the price: give the page a moment, then check it's still sold here.
+                main.postDelayed({
+                    readStock { stock ->
+                        if (stock.bad) {
+                            Problems.step("remembered product now ${stock.state}: ${link.url}")
+                            cover.visibility = View.GONE
+                            info.text = "${part.name}: ${stock.text()}"
+                            setButtons(
+                                "Find one in stock" to { Parts.forget(this, listOf(part.key)); findInStock(i, found.title.ifBlank { link.title }, stock) },
+                                "Use it anyway (${Parts.money(price)})" to { keepFetched(i, link, found, price, shop) },
+                                "Pick another product" to { Parts.forget(this, listOf(part.key)); next() },
+                            )
+                        } else keepFetched(i, link, found, price, shop)
+                    }
+                }, 1500)
                 true
             } else if (System.currentTimeMillis() - started > TIMEOUT) {
                 cover.visibility = View.GONE
@@ -427,6 +457,33 @@ class PriceActivity : Activity() {
         }
     }
 
+    /** The index of the part whose product is being replaced (discontinued / not in stock), if any. */
+    private var replacing: Int? = null
+
+    private fun keepFetched(i: Int, link: Parts.Link, found: Parts.Found, price: Double, shop: Parts.Shop?) {
+        val part = parts[i]
+        Parts.saveLink(this, part.key, link.copy(price = price, at = System.currentTimeMillis(),
+            title = found.title.ifBlank { link.title }, name = link.name.ifBlank { part.name }))
+        priced[i] = Parts.Priced(part, price, found.title.ifBlank { link.title }, shop)
+        next()
+    }
+
+    /**
+     * The product is discontinued or not at his store: Claude finds one that's sold and in stock
+     * at his store or the closest one; without a Claude key, the store's search opens instead.
+     */
+    private fun findInStock(i: Int, pageTitle: String, stock: Parts.Stock) {
+        val part = parts[i]
+        val shop = part.shop ?: Parts.Shop.HOME_DEPOT
+        if (settings.claudeKey.isBlank()) { find(i, shop); return }
+        val why = if (stock.state == Parts.StockState.DISCONTINUED) "is discontinued" else "isn't in stock at my store"
+        val said = "\"${pageTitle.take(120)}\" $why. Find the same kind of ${part.name} that Home Depot sells now and has in stock " +
+            "at my store, or the closest store that has it."
+        Problems.step("find in stock: ${part.name} ($why)")
+        replacing = i
+        askClaude(said, Parts.Wish(part.name, shop, part.cheapest)) { s -> replacing = null; find(i, s) }
+    }
+
     /** The store's search, for you to open the right product the first time. */
     /** [pick]: what Claude found, opened instead of the store's search. */
     private fun find(i: Int, shop: Parts.Shop, pick: PartFinder.Pick? = null) {
@@ -434,7 +491,8 @@ class PriceActivity : Activity() {
         title.text = "Find: ${part.name}" + (if (part.qty > 1) " (you need ${part.qty})" else "")
         info.text = if (pick != null)
             "Claude picked this at ${pick.store.ifBlank { shop.title }}" + (pick.price?.let { " (about ${Parts.money(it)} in the search)" } ?: "") +
-                (if (pick.note.isNotBlank()) ": ${pick.note}" else ".") + " Check it, then tap Use this product for today's price."
+                (if (pick.note.isNotBlank()) ": ${pick.note}" else ".") + (if (pick.stock.isNotBlank()) " 📦 ${pick.stock}." else "") +
+                " Check it, then tap Use this product for today's price and stock."
         else "${shop.title}${step(i)}: " + (if (part.cheapest && shop == Parts.Shop.HOME_DEPOT) "sorted cheapest first. " else if (part.cheapest) "use the site's Sort to put the cheapest first. " else "") +
             "Open the right product, then tap Use this product. The app remembers it."
         cover.visibility = View.GONE
@@ -445,12 +503,16 @@ class PriceActivity : Activity() {
             "Use this product" to {
                 read { found ->
                     val p = found?.price
-                    if (p != null) {
-                        AlertDialog.Builder(this).setTitle("Use this one?")
-                            .setMessage("${found.title}\n\n${Parts.money(p)} each")
-                            .setPositiveButton("Use it") { _, _ -> keep(i, p, found.title, shop) }
+                    if (p != null) readStock { stock ->
+                        Problems.step("stock on the page: ${stock.state} ${stock.detail}")
+                        val b = AlertDialog.Builder(this).setTitle(if (stock.bad) "⚠ Can't get this one" else "Use this one?")
+                            .setMessage("${found.title}\n\n${Parts.money(p)} each\n${stock.text()}" +
+                                if (stock.bad) "\n\nFind one that's sold and in stock at your store or the closest one?" else "")
+                        if (stock.bad) b.setPositiveButton("Find one in stock") { _, _ -> findInStock(i, found.title, stock) }
+                            .setNeutralButton("Use it anyway") { _, _ -> keep(i, p, found.title, shop) }
+                        else b.setPositiveButton("Use it") { _, _ -> keep(i, p, found.title, shop) }
                             .setNeutralButton("Type the price") { _, _ -> typePrice(i, p, shop) }
-                            .setNegativeButton("Back", null).show()
+                        b.setNegativeButton("Back", null).show()
                     } else typePrice(i, found?.guess, shop,
                         "Couldn't read a price on this page. If it's the product's page, type its price; otherwise open the product first.")
                 }

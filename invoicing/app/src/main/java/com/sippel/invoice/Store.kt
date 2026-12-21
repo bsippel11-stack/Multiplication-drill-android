@@ -253,6 +253,11 @@ class Settings(context: Context) {
         get() = p.getString("taxRate", "") ?: ""
         set(v) = p.edit().putString("taxRate", v.trim()).apply()
     /** Your Claude API key (platform.claude.com), for Find a new part. "" = search the store yourself. */
+    /** His Home Depot, "#1913 Crystal Lake, IL" (read from the site once he picks it). */
+    var homeDepotStore: String
+        get() = p.getString("homeDepotStore", "") ?: ""
+        set(v) = p.edit().putString("homeDepotStore", v.trim()).apply()
+
     var claudeKey: String
         get() = p.getString("claudeKey", "") ?: ""
         set(v) = p.edit().putString("claudeKey", v.trim()).apply()

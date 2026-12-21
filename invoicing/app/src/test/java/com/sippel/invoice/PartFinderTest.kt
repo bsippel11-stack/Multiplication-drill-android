@@ -57,13 +57,14 @@ class PartFinderTest {
 
     @Test fun readsAListOfStores() {
         val a = PartFinder.parse("""{"options": [
-            {"name": "Kohler Highline", "store": "Menards", "url": "https://www.menards.com/main/p-1.htm", "price": 189, "note": "In stock"},
+            {"name": "Kohler Highline", "store": "Menards", "url": "https://www.menards.com/main/p-1.htm", "price": 189, "note": "In stock", "stock": "8 in stock at Crystal Lake"},
             {"name": "Kohler Highline", "store": "Lowe's", "url": "https://www.lowes.com/pd/2", "price": 199.5, "note": ""},
             {"name": "Kohler Highline", "store": "SupplyHouse.com", "url": "https://www.supplyhouse.com/x", "price": null, "note": "Ships free"},
             {"name": "Kohler Highline", "store": "Ace", "url": "", "price": 210, "note": "no link"}],
             "note": "Not at Home Depot or Ferguson."}""")!!
         assertEquals(listOf(Parts.Shop.MENARDS, Parts.Shop.LOWES, Parts.Shop.ONLINE), a.found.map { it.shop })
         assertEquals("SupplyHouse.com", a.found[2].store)
+        assertEquals("8 in stock at Crystal Lake", a.found[0].stock)
         assertEquals("Not at Home Depot or Ferguson.", a.note)
         assertTrue(PartFinder.parse("""{"options": [], "note": "Not sold anywhere."}""")!!.found.isEmpty())
         assertEquals(Parts.Shop.LOWES, Parts.understand("best price on a Moen faucet at Lowes").shop)

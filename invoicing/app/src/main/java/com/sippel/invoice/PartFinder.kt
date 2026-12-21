@@ -30,7 +30,9 @@ object PartFinder {
     data class Pick(val name: String, val shop: Parts.Shop?, val url: String, val price: Double?, val note: String,
                     val store: String = shop?.title.orEmpty(),
                     /** Latest estimated delivery to him, "2026-12-29"; "" when it's in stock nearby to pick up. */
-                    val delivery: String = "")
+                    val delivery: String = "",
+                    /** "12 in stock at Crystal Lake", "in stock at Algonquin (6 mi)", "ships only"… */
+                    val stock: String = "")
 
     /** Claude's answer: the products (cheapest first when price was asked for), and a note on the search. */
     data class Answer(val picks: List<Pick>, val note: String) {
@@ -52,6 +54,10 @@ Where to look, in this order:
 2. If it isn't there: Menards (menards.com), Lowe's (lowes.com), Ace Hardware (acehardware.com) and other stores near him.
 3. Then online: SupplyHouse.com, the maker's own site, Amazon and other online sellers.
 If he names a store, look there first.
+His Home Depot store is given with the request. Only pick products the store still sells: never one that is
+discontinued or whose page says "no longer available", "this item is unavailable" or "discontinued". If what he asked
+for is discontinued, find its current replacement (same size and type, the maker's new model) and say so in "note".
+Prefer products in stock for pickup at his store; if it isn't there, the closest stores that have it (say which and how far).
 "Cheapest" means the lowest-priced product that really is what he asked for (a whole toilet, not a seat or a part for one).
 If he asks for the best price, or to compare or list, give several options from different stores (up to 6), cheapest first.
 Otherwise give the one best match (you may add one or two others if his usual stores don't have it).
@@ -59,7 +65,8 @@ You have up to $MAX_SEARCHES web searches in all: short searches, one at a time,
 Every url must be the product's own page (homedepot.com/p/..., ferguson.com/product/..., etc.), not a search page.
 Answer with only this JSON, nothing else:
 {"options": [{"name": "short product name with brand and model", "store": "store name", "url": "product page link",
-  "price": price in dollars as a number or null if not shown, "note": "one short sentence, e.g. in stock, ships free",
+  "price": price in dollars as a number or null if not shown, "note": "one short sentence, e.g. replaces the discontinued XYZ",
+  "stock": "what the store shows for pickup, e.g. 12 in stock at Crystal Lake / in stock at Algonquin, 6 mi / ships only / unknown",
   "delivery": "YYYY-MM-DD: the LATEST estimated delivery date to Crystal Lake, IL 60014 if it has to be shipped
    (use the store's estimate, or its shipping time counted from today); empty if it's in stock at a store nearby"}],
  "note": "one short sentence about the search"}
@@ -85,7 +92,7 @@ If you can't find it anywhere, give "options": [] and say why in "note".
     }
 
     /** Runs on a background thread (it waits on the network). */
-    fun find(apiKey: String, model: String, request: String, baseUrl: String? = null): Answer {
+    fun find(apiKey: String, model: String, request: String, baseUrl: String? = null, homeStore: String = ""): Answer {
         val log = StringBuilder()
         val t0 = System.currentTimeMillis()
         fun note(s: String) { log.append("[").append((System.currentTimeMillis() - t0) / 100 / 10.0).append("s] ").append(s).append('\n') }
@@ -121,7 +128,7 @@ If you can't find it anywhere, give "options": [] and say why in "note".
                     .userLocation(UserLocation.builder().city("Crystal Lake").region("Illinois").country("US")
                         .timezone("America/Chicago").build())
                     .build())
-                .addUserMessage("Today is ${java.time.LocalDate.now()}. $request")
+                .addUserMessage("Today is ${java.time.LocalDate.now()}. His Home Depot store: ${homeStore.ifBlank { "Crystal Lake, IL" }}. $request")
             note("sending…")
             var response: Message = client.messages().create(params.build())
             note("answer 1: " + describe(response))
@@ -198,6 +205,7 @@ If you can't find it anywhere, give "options": [] and say why in "note".
         }
         val price = if (o.isNull("price")) null else o.optDouble("price").takeIf { !it.isNaN() && it > 0 }
         val delivery = o.optString("delivery").trim().takeIf { Regex("\\d{4}-\\d{2}-\\d{2}").matches(it) }.orEmpty()
-        return Pick(o.optString("name").trim(), shop, url, price, o.optString("note").trim(), store.ifBlank { shop?.title.orEmpty() }, delivery)
+        return Pick(o.optString("name").trim(), shop, url, price, o.optString("note").trim(), store.ifBlank { shop?.title.orEmpty() }, delivery,
+            o.optString("stock").trim())
     }
 }

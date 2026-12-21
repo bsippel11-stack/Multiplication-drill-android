@@ -182,6 +182,82 @@ object Parts {
 })()
 """.trimIndent()
 
+    // ---- Is it sold, and in stock at your store? ----
+
+    enum class StockState { IN_STOCK, LIMITED, OUT, DISCONTINUED, UNKNOWN }
+
+    /** What the product page says about your store. [qty]: how many, if it says. [detail]: the words on the page. */
+    data class Stock(val state: StockState, val qty: Int? = null, val where: String = "", val detail: String = "") {
+        val bad get() = state == StockState.OUT || state == StockState.DISCONTINUED
+        fun text(): String = when (state) {
+            StockState.IN_STOCK -> "✓ " + (qty?.let { "$it in stock" } ?: "In stock") + (if (where.isNotBlank()) " at $where" else " at your store")
+            StockState.LIMITED -> "⚠ Limited stock" + (if (where.isNotBlank()) " at $where" else "") + (qty?.let { " ($it)" } ?: "")
+            StockState.OUT -> "✗ Not in stock at your store" + (if (detail.isNotBlank()) " (\"$detail\")" else "")
+            StockState.DISCONTINUED -> "✗ Discontinued / no longer sold" + (if (detail.isNotBlank()) " (\"$detail\")" else "")
+            StockState.UNKNOWN -> "Stock not shown on the page"
+        }
+    }
+
+    /**
+     * Runs in the product page: the structured availability (InStock, OutOfStock, Discontinued)
+     * and the lines about pickup stock ("12 in stock at Crystal Lake", "Out of Stock",
+     * "This item is unavailable"). Only the top of the page is read, not reviews or Q&A.
+     */
+    val STOCK_SCRIPT = """
+(function(){
+ var out={schema:'',hits:[]};
+ function walk(o){ if(!o||typeof o!=='object') return; if(Array.isArray(o)){ o.forEach(walk); return; }
+   var of=o.offers; if(of){ if(Array.isArray(of)) of=of[0]; if(of&&of.availability) out.schema=String(of.availability); }
+   if(o['@graph']) walk(o['@graph']); }
+ document.querySelectorAll('script[type="application/ld+json"]').forEach(function(s){ try{ walk(JSON.parse(s.textContent)); }catch(e){} });
+ var t=((document.body&&document.body.innerText)||'').replace(/\s+/g,' ');
+ var cut=t.search(/Customer Reviews|Questions & Answers|Questions and Answers|Specifications/i); if(cut>2000) t=t.substring(0,cut);
+ var res=[/\d+\s+in stock(\s+at\s+[A-Za-z .'-]{2,40})?/ig,/limited stock[^.|]{0,40}/ig,/out of stock[^.|]{0,40}/ig,
+   /not (?:available|sold) (?:at|in)[^.|]{0,40}/ig,/unavailable at[^.|]{0,40}/ig,/(?:this (?:item|product) is (?:currently )?unavailable)/ig,
+   /no longer (?:available|sold|carried)[^.|]{0,30}/ig,/discontinued/ig];
+ res.forEach(function(r){ var m; var n=0; while((m=r.exec(t))&&n<3){ out.hits.push(m[0].trim()); n++; } });
+ return JSON.stringify(out);
+})()
+""".trimIndent()
+
+    /** Reads [STOCK_SCRIPT]'s answer (a JSON string inside quotes, as evaluateJavascript gives it). */
+    fun parseStock(raw: String?): Stock {
+        val inner = runCatching { org.json.JSONTokener(raw ?: "").nextValue() }.getOrNull()
+        val o = when (inner) { is String -> runCatching { JSONObject(inner) }.getOrNull(); is JSONObject -> inner; else -> null }
+            ?: return Stock(StockState.UNKNOWN)
+        val schema = o.optString("schema").substringAfterLast('/').lowercase()
+        val hits = o.optJSONArray("hits")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+        return stock(schema, hits)
+    }
+
+    fun stock(schema: String, hits: List<String>): Stock {
+        val lower = hits.map { it.lowercase() }
+        fun first(vararg words: String) = hits.firstOrNull { h -> words.any { h.lowercase().contains(it) } }
+        val gone = first("no longer", "discontinued", "is unavailable", "currently unavailable")
+        if (gone != null || schema == "discontinued") return Stock(StockState.DISCONTINUED, detail = gone.orEmpty().take(60))
+        val count = hits.firstNotNullOfOrNull { Regex("(\\d+)\\s+in stock(?:\\s+at\\s+(.+))?", RegexOption.IGNORE_CASE).find(it) }
+        val qty = count?.groupValues?.get(1)?.toIntOrNull()
+        val where = count?.groupValues?.getOrNull(2).orEmpty().trim()
+        if (qty != null && qty > 0) return Stock(if (lower.any { "limited" in it }) StockState.LIMITED else StockState.IN_STOCK, qty, where)
+        val out = first("out of stock", "not available at", "not sold at", "not available in", "unavailable at")
+        if (out != null || qty == 0 || schema == "outofstock" || schema == "soldout") return Stock(StockState.OUT, detail = out.orEmpty().take(60))
+        if (lower.any { "limited stock" in it }) return Stock(StockState.LIMITED)
+        return Stock(StockState.UNKNOWN)
+    }
+
+    /**
+     * Your Home Depot store from the site's THD_LOCALIZER cookie ("1913+Crystal Lake - Crystal Lake, IL+"),
+     * as "#1913 Crystal Lake, IL", and its zip. Null if no store is set.
+     */
+    fun homeDepotStore(cookies: String?): Pair<String, String>? {
+        val raw = cookies?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("THD_LOCALIZER=") }?.substringAfter('=') ?: return null
+        val json = runCatching { JSONObject(java.net.URLDecoder.decode(raw, "UTF-8")) }.getOrNull() ?: return null
+        val loc = json.optString("THD_LOCSTORE").replace('+', ' ').trim()
+        val m = Regex("^(\\d+)\\s+(.*)$").find(loc) ?: return null
+        val name = m.groupValues[2].substringAfter(" - ").ifBlank { m.groupValues[2] }.trim()
+        return "#${m.groupValues[1]} $name" to json.optString("THD_STRFINDERZIP")
+    }
+
     // ---- Looking for a new part, said plainly ----
 
     /** "find the cheapest Kohler toilet at Home Depot" → Kohler toilet, Home Depot, cheapest first. */

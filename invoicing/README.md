@@ -127,3 +127,10 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
   - Every job (tap to open)
   - All their photos and receipts
   - Other names used at the same house or phone
+
+## v2.36: your Home Depot store, in-stock products only
+- **Settings › Parts prices › Set my Home Depot store**: pick your store on the site. When you tap Done, the app reads it from the site's store cookie (e.g. "#1913 Crystal Lake, IL") and shows it in Settings. Prices and stock on the product pages are that store's.
+- Claude is told your store. It never picks a discontinued product or one marked "no longer available" or "unavailable". If the part you asked for is discontinued, it finds the current replacement. It prefers products in stock at your store, then the closest store that has them, and says so ("📦 12 in stock at Crystal Lake").
+- The app also reads the product page itself:
+  - **Use this product** shows the stock at your store. If the item is discontinued or out of stock, you get **Find one in stock** (Claude finds the replacement in stock at your store or the nearest one), **Use it anyway**, or Back.
+  - A product saved from before is checked again whenever it's priced. If it's been discontinued or is out at your store, you get the same choices (`Parts.STOCK_SCRIPT`, `Parts.stock`).

@@ -2254,7 +2254,9 @@ class MainActivity : Activity() {
         val tax = field("Sales tax % (McHenry County: 7.0)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
             settings.taxRate.ifEmpty { Parts.DEFAULT_TAX })
         col.addView(label("McHenry County: Illinois 6.25% + RTA 0.75% = 7.0%. If a store's receipt shows more (some towns add a local tax), put that here.", 13f))
-        col.addView(button("Set my Home Depot store", filled = false) {
+        col.addView(label("Your Home Depot: " + settings.homeDepotStore.ifBlank { "not set (Claude assumes Crystal Lake)" } +
+            ". Prices and stock are read for this store; Claude looks for products in stock there first.", 13f), lp(top = 4))
+        col.addView(button(if (settings.homeDepotStore.isBlank()) "Set my Home Depot store" else "Change my Home Depot store", filled = false) {
             startActivity(Intent(this, PriceActivity::class.java).putExtra(PriceActivity.EXTRA_MODE, PriceActivity.MODE_BROWSE)
                 .putExtra(PriceActivity.EXTRA_URL, "https://www.homedepot.com/"))
         }, lp(top = 4))
