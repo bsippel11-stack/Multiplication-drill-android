@@ -44,7 +44,7 @@ object JobCalendar {
         return calendars(c).firstOrNull { norm(it.name) == want }
     }
 
-    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+    fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
     /** What goes in the event. */
     fun title(job: Job): String {

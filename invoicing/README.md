@@ -107,3 +107,7 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 ## v2.32: quotes are in Upcoming jobs
 - Every quote shows under **Upcoming jobs** (marked 📋 Quote), not in the Jobs list below: scheduled ones by visit day, then quotes with no visit yet ("No visit scheduled yet"), newest first.
 - Opening a quote with no visit keeps it a quote. Once it has a visit, opening it from Upcoming still makes it the invoice, as before.
+
+## v2.33: caller in a new invoice/quote, smaller visit picker
+- Home: **+ Inv / Quo** (was + New invoice) asks 📋 Quote or 🧾 Invoice. During a call (or up to 30 minutes after), the caller's number goes in, with their name and address from their last job with that number, or their name from your contacts. "Not them" makes a blank one. Needs Phone and Call logs permission (asked the first time). The number is heard when a call rings or starts (`Calls.kt`, `CallWatcher`), so it works from the first call after allowing.
+- The visit picker is now one small window (`pickSlot`): the next 3 weeks as a strip of days (dots = bookings that day; 📅 Other day for later), half-hour times 7:00–5:30 as buttons (red = already booked), 🕒 Other time…, and **Already booked**: the coming appointments in your calendar (Settings, Brachaett) and Upcoming jobs, by day (tap a day to jump to it). Used for scheduling a visit and for offering several times.

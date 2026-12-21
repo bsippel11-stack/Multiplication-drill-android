@@ -272,9 +272,7 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams(0, dp(56), 1f).apply { if (i > 0) marginStart = dp(6) })
             }
         }
-        row("+ New invoice" to {
-            val j = store.create(Job()); show({ jobScreen(j.id) })
-        }, "🚗 Start a trip" to { startErrand() })
+        row("+ Inv / Quo" to { newJob() }, "🚗 Start a trip" to { startErrand() })
         row("📷 Scan receipt" to { scanReceipt() },
             "⛽ Log gas" to { show({ logScreen(LogKind.GAS, null) }) })
         row("💲 Parts & prices" to { show({ partsScreen(null) }) },
@@ -308,7 +306,7 @@ class MainActivity : Activity() {
         val shown = upcoming.take(40).map { it.id }.toSet()
         val jobs = store.jobs().filter { it.id !in shown }
         if (store.jobs().isEmpty()) {
-            col.addView(label("No jobs yet. Tap an address in a text and pick \"Sippel Plumbing\", or tap + New invoice.", 15f))
+            col.addView(label("No jobs yet. Tap an address in a text and pick \"Sippel Plumbing\", or tap + Inv / Quo.", 15f))
         }
         for (j in jobs.take(60)) {
             val inv = j.invoice
@@ -842,34 +840,26 @@ class MainActivity : Activity() {
             leaving?.invoke(); leaving = null; current()
             afterVisit?.let { afterVisit = null; it() }
         }
-        lateinit var pickTime: (Int, Int, Int) -> Unit
-        pickTime = { y, m, d ->
-            // The day's bookings, shown above the clock.
-            val day = Calendar.getInstance().apply { set(y, m, d, 0, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-            val dayBusy = JobCalendar.conflicts(store.jobs(), id, day, 24 * 60,
-                JobCalendar.busy(this, day, day + 86_400_000L, job.eventId))
-            android.app.TimePickerDialog(this, { _, h, min ->
-                cal.set(y, m, d, h, min, 0)
-                cal.set(Calendar.MILLISECOND, 0)
-                val at = cal.timeInMillis
-                val clash = JobCalendar.conflicts(store.jobs(), id, at, minutes,
-                    JobCalendar.busy(this, at, at + minutes * 60_000L, store.job(id)?.eventId ?: 0))
-                if (clash.isEmpty()) save(at)
-                else AlertDialog.Builder(this).setTitle("Heads up: already booked then")
-                    .setMessage(clash.joinToString("\n") { busyText(it) } + "\n\nYou can still double up.")
-                    .setPositiveButton("Keep this time") { _, _ -> save(at) }
-                    .setNegativeButton("Pick another time") { _, _ -> pickTime(y, m, d) }
-                    .show()
-            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), false).apply {
-                setTitle(if (dayBusy.isEmpty()) "What time? (nothing else booked that day)"
-                else "What time? Booked that day:\n" + dayBusy.joinToString("\n") { busyText(it) })
-            }.show()
+        lateinit var pickDate: (java.time.LocalDate?) -> Unit
+        fun chosen(at: Long) {
+            val clash = JobCalendar.conflicts(store.jobs(), id, at, minutes,
+                JobCalendar.busy(this, at, at + minutes * 60_000L, store.job(id)?.eventId ?: 0))
+            if (clash.isEmpty()) save(at)
+            else AlertDialog.Builder(this).setTitle("Heads up: already booked then")
+                .setMessage(clash.joinToString("\n") { busyText(it) } + "\n\nYou can still double up.")
+                .setPositiveButton("Keep this time") { _, _ -> save(at) }
+                .setNegativeButton("Pick another time") { _, _ ->
+                    pickDate(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate())
+                }
+                .show()
         }
-        fun pickDate() = DatePickerDialog(this, { _, y, m, d -> pickTime(y, m, d) },
-            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).apply {
-            datePicker.minDate = maxOf(partsDay ?: 0L, System.currentTimeMillis() - 1000)
-            setTitle(if (partsDay != null) "Visit day (parts arrive ${Deliveries.niceDay(partsBy)})" else "Visit day")
-        }.show()
+        pickDate = { day ->
+            val earliest = runCatching { java.time.LocalDate.parse(partsBy) }.getOrNull() ?: java.time.LocalDate.now()
+            val start = day?.atStartOfDay(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: cal.timeInMillis
+            pickSlot(if (partsDay != null) "Visit (parts arrive ${Deliveries.niceDay(partsBy)})" else "Visit day and time",
+                id, earliest, start) { chosen(it) }
+        }
+        fun pickDate() = pickDate(null)
         // Times texted to the customer: they usually pick one of those.
         val offered = offered(id).filter { it > System.currentTimeMillis() }.sorted()
         if (offered.isEmpty()) { pickDate(); return }
@@ -1252,27 +1242,13 @@ class MainActivity : Activity() {
         lateinit var list: () -> Unit
         fun done() { newsShowingBlocked = false }
         fun addTime() {
-            val start = java.time.LocalDate.parse(earliest).let { if (it.toString() == today) it.plusDays(1) else it }
-            val last = times.maxOrNull()?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
-            val d = if (last != null && !last.isBefore(start)) last else start
-            DatePickerDialog(this, { _, y, m, day ->
-                val dayStart = java.time.LocalDate.of(y, m + 1, day).atStartOfDay(zone).toInstant().toEpochMilli()
-                val busy = JobCalendar.conflicts(store.jobs(), id, dayStart, 24 * 60,
-                    JobCalendar.busy(this, dayStart, dayStart + 86_400_000L, job.eventId)) +
-                    times.filter { it in dayStart until dayStart + 86_400_000L }.map { JobCalendar.Busy(it, it + settings.visitMinutes * 60_000L, "(offered)", "", 0) }
-                android.app.TimePickerDialog(this, { _, h, min ->
-                    times += dayStart + (h * 60L + min) * 60_000L
-                    list()
-                }, 9, 0, false).apply {
-                    setTitle(if (busy.isEmpty()) "What time? (nothing else booked that day)"
-                    else "What time? Booked that day:\n" + busy.sortedBy { it.start }.joinToString("\n") { "${hm.format(Date(it.start))}–${hm.format(Date(it.end))}  ${it.title}" })
-                    setOnCancelListener { if (times.isEmpty()) done() else list() }
-                }.show()
-            }, d.year, d.monthValue - 1, d.dayOfMonth).apply {
-                datePicker.minDate = java.time.LocalDate.parse(earliest).atStartOfDay(zone).toInstant().toEpochMilli()
-                setTitle(if (job.partsBy().isNotEmpty()) "Day to offer (parts by ${Deliveries.niceDay(job.partsBy())})" else "Day to offer")
-                setOnCancelListener { if (times.isEmpty()) done() else list() }
-            }.show()
+            val offeredSoFar = times.map { JobCalendar.Busy(it, it + settings.visitMinutes * 60_000L, "(offering)", "", 0) }
+            pickSlot(if (job.partsBy().isNotEmpty()) "Time to offer (parts by ${Deliveries.niceDay(job.partsBy())})" else "Time to offer (#${times.size + 1})",
+                id, java.time.LocalDate.parse(earliest).let { if (it.toString() == today) it.plusDays(1) else it },
+                times.maxOrNull(), offeredSoFar, onCancel = { if (times.isEmpty()) done() else list() }) { at ->
+                times += at
+                list()
+            }
         }
         list = {
             AlertDialog.Builder(this).setTitle("Times to offer (${times.size})")
@@ -1355,6 +1331,179 @@ class MainActivity : Activity() {
             for (i in 0 until col.childCount) ((col.getChildAt(i) as? LinearLayout)?.getChildAt(0) as? android.widget.CheckBox)?.isChecked = true
         }, lp(top = 6))
         refresh()
+    }
+
+    // ---- + Inv / Quo: a new invoice or quote, with the caller filled in ----
+
+    private fun newJob(useCaller: Boolean = true) {
+        Problems.step("+ Inv / Quo")
+        val asked = getSharedPreferences("asked", MODE_PRIVATE)
+        if (useCaller && !Calls.allowed(this) && !asked.getBoolean("calls", false)) {
+            asked.edit().putBoolean("calls", true).apply()
+            afterPermissions = { newJob() }
+            requestPermissions(Calls.PERMISSIONS, REQ_PERMS)
+            return
+        }
+        val caller = if (useCaller && Calls.allowed(this)) runCatching { Calls.current(this) }.getOrNull() else null
+        val found = caller?.let { c -> runCatching { Calls.lookUp(store.jobs(), c.number) { CaptureActivity.contactName(this, it) } }.getOrNull() }
+        val phone = caller?.let { TextParse.formatPhone(it.number) }.orEmpty()
+
+        fun make(kind: String) {
+            val past = found?.from
+            val inv = Invoice(kind = kind, name = found?.name.orEmpty(), phone = phone,
+                street = past?.street.orEmpty(), city = past?.city.orEmpty(), state = past?.state.orEmpty(), zip = past?.zip.orEmpty())
+            val j = store.create(Job(invoice = inv))
+            Problems.step("new ${kind.lowercase()} #${j.shownNumber()}" + if (caller != null) " for the caller" else "")
+            show({ jobScreen(j.id) })
+            if (caller != null) toast(if (past != null) "Filled in from their last job" else "Caller's number filled in")
+        }
+
+        val who = listOf(found?.name.orEmpty(), phone).filter { it.isNotBlank() }.joinToString(", ")
+        val message = when {
+            caller?.onCall == true -> "📞 On the phone with $who.\n" + fills(found)
+            caller != null -> "📞 Just talked to $who (${timeOf(caller.at)}).\n" + fills(found)
+            !useCaller -> "Blank, no caller."
+            Calls.allowed(this) && Calls.onCallNow(this) -> "📞 On a call, but Android didn't share this number (calls were just allowed). It will from the next call on."
+            Calls.allowed(this) -> "No call right now, so the customer is blank."
+            else -> "To fill in who's calling, allow Phone and Call logs for this app (Allow calls)."
+        }
+        AlertDialog.Builder(this).setTitle("New invoice or quote")
+            .setMessage(message)
+            .setPositiveButton("📋 Quote") { _, _ -> make(Invoice.KINDS[0]) }
+            .setNegativeButton("🧾 Invoice") { _, _ -> make(Invoice.KINDS[1]) }
+            .apply {
+                if (caller != null) setNeutralButton("Not them") { _, _ -> newJob(useCaller = false) }
+                else if (useCaller && !Calls.allowed(this@MainActivity)) setNeutralButton("Allow calls") { _, _ ->
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }
+            .show()
+    }
+
+    private fun fills(f: Calls.Found?) = when {
+        f?.from != null -> "Their number, name and address (from their last job) go in."
+        f != null -> "Their number and name (from your contacts) go in."
+        else -> "Their number goes in."
+    }
+
+    // ---- The visit picker: a strip of days, times as buttons, and what's already booked ----
+
+    /**
+     * A small day/time picker: the next three weeks as a strip (with how many bookings each day
+     * has), half-hour times 7 AM–5:30 PM (booked ones in red), and the appointments already in
+     * your calendar (Settings, e.g. Brachaett) and Upcoming jobs. [earliest]: no day before it.
+     * [extra]: more to show as booked (e.g. times already offered).
+     */
+    private fun pickSlot(title: String, jobId: String, earliest: java.time.LocalDate, initial: Long?,
+                         extra: List<JobCalendar.Busy> = emptyList(), onCancel: () -> Unit = {}, then: (Long) -> Unit) {
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.LocalDate.now()
+        val first = if (earliest.isAfter(today)) earliest else today
+        fun startOf(d: java.time.LocalDate) = d.atStartOfDay(zone).toInstant().toEpochMilli()
+        val from = startOf(today)
+        val to = startOf(today.plusDays(90))
+        val minutes = settings.visitMinutes
+        val calName = JobCalendar.norm(settings.calendarName)
+        val ownEvent = store.job(jobId)?.eventId ?: 0
+        val fromCalendar = runCatching { JobCalendar.busy(this, from, to, ownEvent) }.getOrDefault(emptyList())
+        // Shown in the list: your work calendar and the app's own visits. Every calendar counts for clashes.
+        fun withVisits(cal: List<JobCalendar.Busy>): List<JobCalendar.Busy> {
+            val ids = cal.map { it.eventId }.toSet()
+            val visits = store.jobs().filter { it.id != jobId && it.visitAt in from until to && (it.eventId == 0L || it.eventId !in ids) }
+                .map { JobCalendar.Busy(it.visitAt, it.visitAt + minutes * 60_000L,
+                    (if (it.number.isNotEmpty()) "#${it.shownNumber()} " else "") + it.invoice.name.ifBlank { "(no name yet)" }, "Upcoming jobs", it.eventId) }
+            return (cal + visits + extra).sortedBy { it.start }
+        }
+        val booked = withVisits(fromCalendar.filter { JobCalendar.norm(it.where) == calName })
+        val clashes = withVisits(fromCalendar)
+        val hm = SimpleDateFormat("h:mm", Locale.US)
+        val hma = SimpleDateFormat("h:mm a", Locale.US)
+        val dayName = java.time.format.DateTimeFormatter.ofPattern("EEE MMM d", Locale.US)
+        var day = initial?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }?.takeIf { !it.isBefore(first) } ?: first
+        Problems.step("visit picker: $title, from $first")
+
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(4), dp(14), dp(4)) }
+        val dayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val dayScroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(dayRow) }
+        val dayLabel = label("", 15f, bold = true)
+        val times = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(dayScroll)
+        box.addView(dayLabel, lp(top = 8))
+        box.addView(times)
+        box.addView(label("📅 Already booked (${settings.calendarName})", 14f, bold = true).apply { setTextColor(brand) }, lp(top = 12))
+        box.addView(list)
+        lateinit var dialog: AlertDialog
+        fun onDay(list: List<JobCalendar.Busy>, d: java.time.LocalDate) =
+            list.filter { it.start < startOf(d.plusDays(1)) && it.end > startOf(d) }
+
+        fun chip(text: String, on: Boolean, warn: Boolean, click: () -> Unit) = Button(this).apply {
+            this.text = text; isAllCaps = false; textSize = 13f
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(if (on) brand else if (warn) 0x33E53935 else soft) }
+            setTextColor(if (on) Color.WHITE else if (warn) 0xFFB00020.toInt() else Color.BLACK)
+            setOnClickListener { click() }
+        }
+        fun pick(at: Long) { dialog.dismiss(); then(at) }
+
+        lateinit var draw: () -> Unit
+        draw = {
+            dayRow.removeAllViews()
+            var selected: View? = null
+            for (i in 0 until 21) {
+                val d = first.plusDays(i.toLong())
+                val n = onDay(booked, d).size
+                val c = chip("${d.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.US)}\n${d.monthValue}/${d.dayOfMonth}\n" +
+                    (if (n > 0) "•".repeat(n.coerceAtMost(4)) else " "), d == day, false) { day = d; draw() }
+                if (d == day) selected = c
+                dayRow.addView(c, LinearLayout.LayoutParams(dp(54), -2).apply { marginEnd = dp(4) })
+            }
+            dayRow.addView(chip("📅\nOther\nday", day.isAfter(first.plusDays(20)), false) {
+                DatePickerDialog(this, { _, y, m, d -> day = java.time.LocalDate.of(y, m + 1, d); draw() },
+                    day.year, day.monthValue - 1, day.dayOfMonth).apply { datePicker.minDate = startOf(first) }.show()
+            }, LinearLayout.LayoutParams(dp(58), -2))
+            selected?.let { v -> dayScroll.post { dayScroll.smoothScrollTo((v.left - dp(60)).coerceAtLeast(0), 0) } }
+
+            val dayBooked = onDay(booked, day)
+            dayLabel.text = day.format(dayName) + if (dayBooked.isEmpty()) " · nothing booked" else " · ${dayBooked.size} booked"
+            times.removeAllViews()
+            val now = System.currentTimeMillis()
+            val slots = (14 until 36).map { startOf(day) + it * 30 * 60_000L }.filter { it > now }
+            for (row in slots.chunked(4)) {
+                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                times.addView(r, lp(top = 4))
+                for (at in row) {
+                    val clash = clashes.any { it.start < at + minutes * 60_000L && it.end > at }
+                    r.addView(chip(hm.format(Date(at)) + if (at % (12 * 3600_000L) == 0L) "" else "", false, clash) { pick(at) },
+                        LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(4) })
+                }
+                repeat(4 - row.size) { r.addView(View(this), LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(4) }) }
+            }
+            times.addView(chip(if (slots.isEmpty()) "🕒 Pick a time" else "🕒 Other time…", false, false) {
+                android.app.TimePickerDialog(this, { _, h, m -> pick(startOf(day) + (h * 60L + m) * 60_000L) }, 9, 0, false).show()
+            }, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(4) })
+            if (slots.isNotEmpty()) times.addView(label("Morning times are AM, 12:00 on are PM. Red = already booked.", 11f).apply { alpha = 0.7f })
+
+            list.removeAllViews()
+            val upcoming = booked.filter { it.end > now }.groupBy { java.time.Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() }
+                .toSortedMap().entries.take(14)
+            if (upcoming.isEmpty()) list.addView(label("Nothing booked in the next 3 months.", 13f))
+            for ((d, items) in upcoming) {
+                list.addView(label(d.format(dayName) + if (d == day) "  ◀" else "", 13f, bold = true).apply {
+                    setPadding(dp(4), dp(6), dp(4), 0)
+                    if (d == day) setTextColor(brand)
+                    if (!d.isBefore(first)) setOnClickListener { day = d; draw() }
+                })
+                for (b in items) list.addView(label("   ${hma.format(Date(b.start))}–${hma.format(Date(b.end))}  ${b.title}", 13f).apply { maxLines = 2 })
+            }
+        }
+        draw()
+        dialog = AlertDialog.Builder(this).setTitle(title)
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("Cancel") { _, _ -> onCancel() }
+            .setOnCancelListener { onCancel() }
+            .show()
     }
 
     /** Runs once after a visit is picked (e.g. send the invite that was waiting for it). */

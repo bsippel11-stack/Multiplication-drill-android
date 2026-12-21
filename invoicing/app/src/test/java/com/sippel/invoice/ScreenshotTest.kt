@@ -46,6 +46,20 @@ class ScreenshotTest {
         shoot(a, "home")
         call("jobScreen", job.id); shoot(a, "job")
         call("trashScreen"); shoot(a, "trash")
+        // The visit picker, with Mary's visit already booked tomorrow at 10.
+        val tomorrow10 = java.time.LocalDate.now().plusDays(1).atTime(10, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        store.put(store.jobs().first { it.invoice.name == "Mary Jones" }.copy(visitAt = tomorrow10))
+        MainActivity::class.java.declaredMethods.first { it.name == "pickSlot" }.apply { isAccessible = true }
+            .invoke(a, "Visit day and time", job.id, java.time.LocalDate.now(), null, emptyList<Any>(), { } as () -> Unit, { _: Long -> } as (Long) -> Unit)
+        val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        val v = d.window!!.decorView
+        val w = a.resources.displayMetrics.widthPixels
+        v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.AT_MOST))
+        v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+        val bmp = Bitmap.createBitmap(w, v.measuredHeight, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.WHITE); v.draw(android.graphics.Canvas(bmp))
+        File("build/screenshots/picker.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        d.dismiss()
         call("logScreen", LogKind.GAS, null); shoot(a, "gas")
         call("historyScreen"); shoot(a, "history")
         call("settingsScreen"); shoot(a, "settings")

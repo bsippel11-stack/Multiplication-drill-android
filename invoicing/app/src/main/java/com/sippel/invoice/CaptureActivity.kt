@@ -408,7 +408,7 @@ class CaptureActivity : Activity() {
             }.getOrNull()
         }
 
-        private fun contactName(c: Context, number: String): String? {
+        fun contactName(c: Context, number: String): String? {
             if (number.none { it.isDigit() }) return null
             if (c.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
             return runCatching {
