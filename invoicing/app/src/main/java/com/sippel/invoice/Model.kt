@@ -112,6 +112,15 @@ data class Invoice(
         /** 1859 → "$1859.00", as on the invoices. */
         fun dollars(d: BigDecimal): String = "$" + d.setScale(2, RoundingMode.HALF_UP).toPlainString()
 
+        /** Adds [cost] to an expenses field: "40" + "12.35" → "52.35"; something not a number keeps both. */
+        fun addExpense(old: String, cost: String): String {
+            val a = money(cost) ?: return old
+            val o = old.trim()
+            if (o.isEmpty()) return plain(a)
+            val n = money(o) ?: return "$o + ${dollars(a)}"
+            return plain(n + a)
+        }
+
         /** 120.00 → "120", 99.50 → "99.50". */
         fun plain(d: BigDecimal): String {
             val v = d.setScale(2, RoundingMode.HALF_UP)

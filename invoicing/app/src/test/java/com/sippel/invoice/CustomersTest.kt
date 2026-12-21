@@ -58,3 +58,13 @@ class CustomersTest {
         assertEquals(null, Customers.addressKey("Mahogany Drive"))
     }
 }
+
+class ExpenseTest {
+    @org.junit.Test fun partsCostAddsUp() {
+        org.junit.Assert.assertEquals("1157.25", Invoice.addExpense("", "1157.25"))
+        org.junit.Assert.assertEquals("1469.65", Invoice.addExpense("1157.25", "312.40"))
+        org.junit.Assert.assertEquals("1469.65", Invoice.addExpense("$1,157.25", "312.4"))
+        org.junit.Assert.assertEquals("gas run + $12.35", Invoice.addExpense("gas run", "12.35"))
+        org.junit.Assert.assertEquals("40", Invoice.addExpense("40", "oops"))
+    }
+}

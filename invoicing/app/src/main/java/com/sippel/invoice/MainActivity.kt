@@ -768,26 +768,19 @@ class MainActivity : Activity() {
         leaving?.invoke()
         val job = store.job(id) ?: return
         val inv = job.invoice
-        val next = if (action == PriceActivity.ACTION_EXPENSES) {
-            val old = inv.expenses.trim()
-            val n = old.removePrefix("$").replace(",", "").toDoubleOrNull()
-            val a = cost.toDouble()
-            inv.copy(expenses = when {
-                old.isEmpty() -> cost
-                n != null -> Invoice.plain(java.math.BigDecimal.valueOf(n + a))
-                else -> "$old + $$cost"
-            })
-        } else {
-            val items = inv.items.toMutableList()
+        // The parts cost (with tax) always goes in the expenses; on the quote, the price with labor too.
+        val withCost = inv.copy(expenses = Invoice.addExpense(inv.expenses, cost))
+        val next = if (action == PriceActivity.ACTION_EXPENSES) withCost else {
+            val items = withCost.items.toMutableList()
             val blank = items.indexOfFirst { it.description.isBlank() && it.amount.isBlank() }
             if (blank >= 0) items[blank] = Item(desc, amount) else items += Item(desc, amount)
-            inv.copy(items = items, kind = Invoice.KINDS[0])
+            withCost.copy(items = items, kind = Invoice.KINDS[0])
         }
         store.put(job.copy(invoice = next, orders = job.orders + listOfNotNull(order), updated = System.currentTimeMillis()))
         if (job.pdfAt > 0) Sync.schedule(this)
         leaving = null
         if (more) current() else goBack()
-        toast(if (action == PriceActivity.ACTION_EXPENSES) "Added $$cost to expenses" else "Added $desc: $$amount")
+        toast(if (action == PriceActivity.ACTION_EXPENSES) "Added $$cost to expenses" else "Added $desc: $$amount (parts $$cost with tax in expenses)")
     }
 
     private var priceJob: String? = null

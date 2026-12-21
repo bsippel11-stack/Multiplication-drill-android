@@ -134,3 +134,6 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 - The app also reads the product page itself:
   - **Use this product** shows the stock at your store. If the item is discontinued or out of stock, you get **Find one in stock** (Claude finds the replacement in stock at your store or the nearest one), **Use it anyway**, or Back.
   - A product saved from before is checked again whenever it's priced. If it's been discontinued or is out at your store, you get the same choices (`Parts.STOCK_SCRIPT`, `Parts.stock`).
+
+## v2.37: priced parts go in the expenses, with tax
+- Adding a priced product to a quote (from a job, or with Quote now / Add anything else) also adds what the parts cost **with tax, to the cent**, to the job's **Expenses**. Before, it was rounded up to whole dollars, and from a job only the quote line was added. The price screen says "Parts $X with tax go in the job's expenses." "Only add the parts cost to expenses" is still there for parts that aren't on the quote (`Invoice.addExpense`).

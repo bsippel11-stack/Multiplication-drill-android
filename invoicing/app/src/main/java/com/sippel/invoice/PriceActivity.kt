@@ -710,17 +710,19 @@ class PriceActivity : Activity() {
             val (cost, price) = sell()
             Problems.step("priced $category: $$price (${if (more) "add something else" else action})")
             setResult(RESULT_OK, Intent().putExtra(RESULT_DESCRIPTION, category).putExtra(RESULT_AMOUNT, price.toString())
-                .putExtra(RESULT_COST, cost.toString()).putExtra(RESULT_DETAIL, describe).putExtra(RESULT_ACTION, action)
+                // What the parts really cost with tax (to the cent) goes in the job's expenses.
+                .putExtra(RESULT_COST, Parts.round(t.total).toString()).putExtra(RESULT_DETAIL, describe).putExtra(RESULT_ACTION, action)
                 .putExtra(RESULT_MORE, more)
                 .putExtra(RESULT_ARRIVES, arrives).putExtra(RESULT_STORE, orderStore).putExtra(RESULT_URL, orderUrl.ifBlank { web.url.orEmpty() }))
             finish()
         }
         fun add(b: Button) = col.addView(b, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(8) })
         val already = intent.getIntExtra(EXTRA_IN_QUOTE, 0)
+        col.addView(text("Parts ${Parts.money(t.total)} with tax go in the job's expenses.", 13f), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         if (intent.getBooleanExtra(EXTRA_FOR_JOB, false)) {
             add(button("Add to the quote", filled = true) { done(ACTION_LINE) })
             add(button("➕ Add to the quote, then add something else", filled = false) { done(ACTION_LINE, more = true) })
-            add(button("Add the cost to the job's expenses", filled = false) { done(ACTION_EXPENSES) })
+            add(button("Only add the parts cost to expenses", filled = false) { done(ACTION_EXPENSES) })
         } else {
             add(button("✓ Quote now" + if (already > 0) " (with the ${already + 1} items)" else "", filled = true) { done(ACTION_QUOTE) })
             add(button("➕ Add anything else", filled = false) { done(ACTION_QUOTE, more = true) })
