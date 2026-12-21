@@ -6,6 +6,16 @@ import java.net.URL
 
 class Reply(val code: Int, val type: String, val body: ByteArray) {
     fun text() = String(body, Charsets.UTF_8)
+
+    /** What a web page says, in a line: its title and text without the HTML (for problem reports). */
+    fun gist(max: Int = 400): String {
+        val t = text()
+        val title = Regex("(?is)<title>(.*?)</title>").find(t)?.groupValues?.get(1)?.trim().orEmpty()
+        val body = t.replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), " ").replace(Regex("<[^>]+>"), " ")
+            .replace("&nbsp;", " ").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+            .replace(Regex("\\s+"), " ").trim()
+        return listOf(title, body.removePrefix(title).trim()).filter { it.isNotEmpty() }.joinToString(" · ").take(max)
+    }
 }
 
 /** Plain HTTP, following redirects by hand (Google's script links redirect a POST to a GET). */

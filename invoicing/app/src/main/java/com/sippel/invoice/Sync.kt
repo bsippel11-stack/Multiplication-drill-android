@@ -140,12 +140,25 @@ object Sync {
 
     private fun parse(r: Reply): JSONObject? = runCatching { JSONObject(r.text()) }.getOrNull()
 
-    private fun explain(r: Reply): String = when {
-        r.text().contains("accounts.google.com", true) || r.text().contains("Sign in", true) ->
-            "Google asked to sign in. In the script, deploy with \"Who has access: Anyone\"."
-        r.code == 404 -> "The sheet link wasn't found. Check it in Settings."
-        else -> "The sheet sent back something unexpected (HTTP ${r.code})."
+    private fun explain(r: Reply): String = explainReply(r)
+
+    /** A reply from the sheet link that isn't the script's JSON: what Google said, and what to do. */
+    fun explainReply(r: Reply): String {
+        val said = r.gist()
+        return when {
+            r.text().contains("accounts.google.com", true) || said.contains("Sign in", true) ->
+                "Google asked to sign in. In the script, deploy with \"Who has access: Anyone\"."
+            r.code == 404 -> "The sheet link wasn't found. Check it in Settings."
+            needsAccess(said) -> "Google hasn't allowed the sheet script to use this yet (Google said: $said).\n$ACCESS_STEPS"
+            else -> "The sheet sent back a page instead of the script's answer (HTTP ${r.code}). Google said: ${said.ifEmpty { "(nothing)" }}"
+        }
     }
+
+    fun needsAccess(s: String) = Regex("(?i)permission|authori[sz]").containsMatchIn(s)
+
+    const val ACCESS_STEPS = "To allow it (once; on a computer, or in Chrome on the phone with ⋮ › Desktop site): open the sheet › " +
+        "Extensions › Apps Script. In the function list at the top pick permissionsForUpdates_, tap ▷ Run, then Review " +
+        "permissions › your account › Advanced › Go to project › Allow. Nothing needs deploying again."
 
     /** What's sent: one entry per row, as column name → value. */
     fun payload(records: List<Record>, deletes: List<Pair<String, String>>, receipt: (String) -> File? = { null },

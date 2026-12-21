@@ -12,8 +12,13 @@ import java.io.IOException
 object SheetScript {
 
     /** What the sheet's script said about itself. */
-    data class Status(val version: Int, val updatable: Boolean, val error: String = "", val sheet: String = "") {
+    data class Status(val version: Int, val updatable: Boolean, val error: String = "", val sheet: String = "",
+                      /** Google services the script isn't allowed to use yet ("Gmail", "Drive"); empty if unknown or all fine. */
+                      val blocked: List<String> = emptyList()) {
         fun text(bundled: Int): String = when {
+            blocked.isNotEmpty() -> "⚠ Google hasn't let the sheet script use ${blocked.joinToString(" or ")} yet, so " +
+                blocked.joinToString(" and ") { if (it == "Gmail") "delivery emails can't be read" else "photos and PDFs can't go to Drive" } +
+                ".\n" + Sync.ACCESS_STEPS
             !updatable -> "Sheet script: an old one that can't update itself. Paste the new one once on a computer (steps below)."
             error.isNotEmpty() -> "Sheet script: the last update had a problem ($error). Tap Update to send it again."
             version >= bundled -> "✓ Sheet script is up to date (version $version)."
@@ -30,7 +35,10 @@ object SheetScript {
     fun parseStatus(text: String): Status? {
         val o = runCatching { JSONObject(text) }.getOrNull() ?: return null
         if (!o.optBoolean("ok")) return null
-        return Status(o.optInt("version", 1), o.optBoolean("updatable"), o.optString("codeError"), o.optString("sheet"))
+        val access = o.optJSONObject("access")
+        val blocked = listOfNotNull("Gmail".takeIf { access?.optBoolean("gmail", true) == false },
+            "Drive".takeIf { access?.optBoolean("drive", true) == false })
+        return Status(o.optInt("version", 1), o.optBoolean("updatable"), o.optString("codeError"), o.optString("sheet"), blocked)
     }
 
     fun body(key: String, code: String): JSONObject =
@@ -40,9 +48,7 @@ object SheetScript {
     fun status(url: String): Status {
         Problems.step("Sheet script: asking its version")
         val reply = Net.get(url, 30_000)
-        return parseStatus(reply.text()) ?: throw IOException(
-            if (reply.text().contains("accounts.google.com", true)) "Google asked to sign in. Deploy with \"Who has access: Anyone\"."
-            else "The sheet link didn't answer like the script (HTTP ${reply.code}).")
+        return parseStatus(reply.text()) ?: throw IOException(Sync.explainReply(reply))
     }
 
     /** Sends the app's script to the sheet and checks it took. Returns the new status. */

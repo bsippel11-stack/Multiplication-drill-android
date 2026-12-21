@@ -174,3 +174,12 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
   quotes first, then invoices, newest at the top. No Claude key, or it can't tell: you pick the category.
 - **Visit picker**: the picked day and time show big at the top, and the dropdowns draw their own text (it vanished on
   the phone's spinner style). After 6 PM it starts on tomorrow instead of popping up "Other time".
+
+## v2.41 — Sheet script errors you can read; Gmail/Drive permission check
+
+- When the sheet link answers with Google's error page instead of the script's data, the message (and problem report)
+  now says what Google said, e.g. "You do not have permission to call GmailApp.search", with the fix.
+- Sheet script v4 (sent by the app automatically): errors come back to the app as data, and its status says whether
+  Google lets it use Gmail and Drive. Settings › Google Sheet shows a ⚠ with the steps when it doesn't.
+- Fix for "not allowed yet": Apps Script editor › pick `permissionsForUpdates_` › Run › Review permissions › Allow.
+  Deploying a new version doesn't always ask; running a function in the editor always does.

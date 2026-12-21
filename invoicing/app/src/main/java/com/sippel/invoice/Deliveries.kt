@@ -138,10 +138,9 @@ object Deliveries {
 
     fun fetch(sheetUrl: String, key: String): List<Email> {
         val reply = Net.get(sheetUrl + (if ('?' in sheetUrl) "&" else "?") + "action=mail&days=14&key=$key", 90_000)
-        val o = runCatching { JSONObject(reply.text()) }.getOrNull()
-            ?: throw IOException(if (reply.text().contains("accounts.google.com", true))
-                "Google asked to sign in. Redeploy the sheet script (Settings › Google Sheet)." else "The sheet script didn't answer (HTTP ${reply.code}).")
-        if (!o.optBoolean("ok")) throw IOException("The sheet said: " + o.optString("error", "error"))
+        val o = runCatching { JSONObject(reply.text()) }.getOrNull() ?: throw IOException(Sync.explainReply(reply))
+        if (!o.optBoolean("ok")) throw IOException("The sheet said: " + o.optString("error", "error") +
+            if (o.optBoolean("needsAccess") || Sync.needsAccess(o.optString("error"))) "\n" + Sync.ACCESS_STEPS else "")
         // An older script answers {ok, sheet} to any GET.
         val a = o.optJSONArray("mail") ?: throw IOException("Update the sheet script (Settings › Google Sheet): it can't read email yet.")
         return (0 until a.length()).map { a.getJSONObject(it) }.map {

@@ -14,7 +14,7 @@
  * a Drive folder named "Sippel Invoices" and linked in the PDF column.
  */
 
-var SCRIPT_VERSION = 3;
+var SCRIPT_VERSION = 4;
 
 function doGet(e) {
   loadUpdate_();
@@ -31,11 +31,29 @@ function doPost(e) {
 }
 
 function appGet(e) {
-  if (e && e.parameter && e.parameter.action === 'customers') return oldCustomers(e.parameter.source);
-  if (e && e.parameter && e.parameter.action === 'mail') return shippingMail(e.parameter);
-  var p = PropertiesService.getScriptProperties();
-  return json({ ok: true, sheet: SpreadsheetApp.getActive().getName(), version: SCRIPT_VERSION, updatable: true,
-    codeError: p.getProperty('codeError') || '' });
+  try {
+    if (e && e.parameter && e.parameter.action === 'customers') return oldCustomers(e.parameter.source);
+    if (e && e.parameter && e.parameter.action === 'mail') return shippingMail(e.parameter);
+    var p = PropertiesService.getScriptProperties();
+    return json({ ok: true, sheet: SpreadsheetApp.getActive().getName(), version: SCRIPT_VERSION, updatable: true,
+      codeError: p.getProperty('codeError') || '', access: access_() });
+  } catch (err) {
+    // Errors go back to the app as JSON (Google's own error page says nothing to the app).
+    return json({ ok: false, error: String(err), needsAccess: needsAccess_(err) });
+  }
+}
+
+/** True when Google hasn't let the script use a service yet (it needs one Run in the script editor). */
+function needsAccess_(err) {
+  return /permission|authori[sz]/i.test(String(err));
+}
+
+/** Which Google services the script is allowed to use right now. */
+function access_() {
+  var out = {};
+  try { GmailApp.getAliases(); out.gmail = true; } catch (err) { out.gmail = false; }
+  try { DriveApp.getRootFolder(); out.drive = true; } catch (err) { out.drive = false; }
+  return out;
 }
 
 // ---- Updates from the app ----
@@ -165,7 +183,7 @@ function appPost(e) {
     });
     return json({ ok: true, links: links });
   } catch (err) {
-    return json({ ok: false, error: String(err) });
+    return json({ ok: false, error: String(err), needsAccess: needsAccess_(err) });
   } finally {
     lock.releaseLock();
   }
