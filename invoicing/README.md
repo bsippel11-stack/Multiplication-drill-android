@@ -159,3 +159,18 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 - Job photos: Drive › Sippel Job Photos › address › "#job name". Photos already uploaded move there (script v3).
 - A new quote or invoice backed out of (or Done) with nothing added isn't saved.
 - **↩ Undo** sits at the bottom of home, above Settings, when something was deleted.
+
+## v2.40 — No double-counted expenses, receipt categories, scan flow, picker fix
+
+- **Parts search ↔ receipts cross-check.** Every part the parts search puts in a job's expenses is kept on the job
+  (name, product, store, cost with tax). A scanned receipt tagged to the job shows which of those estimates it covers
+  (same store; product words on the receipt) and **replaces** them with the receipt's real total, instead of adding on
+  top. A part priced after its receipt was counted isn't added again. Retagging or deleting the receipt puts the
+  estimates back. Editing a counted receipt's total corrects the expenses by the difference.
+- The job screen lists what's in its expenses: estimates, receipts counted, and receipts tagged but not counted yet.
+- Sheet: Invoices get **Receipts in expenses** and **Estimates in expenses**; Gas & Receipts rows get **In job expenses**.
+- **Receipt categories**: Parts, Gas, Car repair, Tools, Supplies, Other (the Category column). Scanning: Claude reads the
+  receipt first and picks the category (and gallons for fuel); only **Parts** asks which job, from a dropdown of open
+  quotes first, then invoices, newest at the top. No Claude key, or it can't tell: you pick the category.
+- **Visit picker**: the picked day and time show big at the top, and the dropdowns draw their own text (it vanished on
+  the phone's spinner style). After 6 PM it starts on tomorrow instead of popping up "Other time".

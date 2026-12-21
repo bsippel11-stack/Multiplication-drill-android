@@ -72,7 +72,9 @@ object Sync {
         // A few at a time, so a slow connection still gets somewhere.
         var sent = 0
         for (batch in pending.chunked(10).ifEmpty { listOf(emptyList()) }) {
-            val body = payload(batch, if (sent == 0) deletes else emptyList(), receipt = { Receipts.file(c, it) }) { pdfFile(c, it) }
+            val counted = store.logs().filter { it[Spend.COUNTED_IN].isNotEmpty() }.groupBy { it[Spend.COUNTED_IN] }
+            val body = payload(batch, if (sent == 0) deletes else emptyList(), receipt = { Receipts.file(c, it) },
+                receiptRefs = { id -> counted[id].orEmpty().joinToString(", ", transform = ::ref) }) { pdfFile(c, it) }
             val reply = try {
                 Net.post(settings.sheetUrl, body.toString().toByteArray(), "application/json", 90_000)
             } catch (e: IOException) {
@@ -147,7 +149,7 @@ object Sync {
 
     /** What's sent: one entry per row, as column name → value. */
     fun payload(records: List<Record>, deletes: List<Pair<String, String>>, receipt: (String) -> File? = { null },
-                pdf: (String) -> File?): JSONObject {
+                receiptRefs: (String) -> String = { "" }, pdf: (String) -> File?): JSONObject {
         val rows = JSONArray()
         for (r in records) {
             val o = JSONObject().put("id", r.id)
@@ -173,6 +175,10 @@ object Sync {
                         .put("Payment", if (inv.kind == Invoice.KINDS[0]) "" else inv.payment)
                         .put("Paid in full", if (inv.paid && inv.kind != Invoice.KINDS[0]) "Yes" else "")
                         .put("Expenses", number(inv.expenses))
+                        // Which scanned receipts are in those expenses (the rest are parts-search estimates).
+                        .put("Receipts in expenses", receiptRefs(r.id))
+                        .put("Estimates in expenses", r.partCosts.filter { it.receipt.isEmpty() }.let { e ->
+                            if (e.isEmpty()) "" else Spend.sum(e).let { s -> number(Invoice.plain(s)) } })
                         .put("Miles", number(inv.mileage))
                         .put("Notes", inv.notes.trim()))
                     val f = pdf(r.id)
@@ -219,19 +225,24 @@ object Sync {
         val ref = ref(r)
         val v = JSONObject()
             .put("Date", r.date)
-            .put("Category", if (gas) "Gas" else "Receipt")
+            .put("Category", if (gas) "Gas" else category(r))
             .put("Store", (if (gas) r["station"] else r["store"]).trim())
             .put("Total", number(r["total"]))
-            .put("Gallons", if (gas) number(r["gallons"]) else "")
-            .put("Price per gallon", if (gas) number(r["price"]) else "")
-            .put("Odometer", if (gas) number(r["odometer"]) else "")
+            .put("Gallons", number(r["gallons"]))
+            .put("Price per gallon", number(r["price"]))
+            .put("Odometer", number(r["odometer"]))
             .put("For job", if (gas) "" else r["job"].trim())
             .put("Items", if (gas) "" else r["items"].trim())
             .put("Notes", r["notes"].trim())
             .put("Ref", ref)
+            // So the receipt and the job's Expenses aren't both added up.
+            .put("In job expenses", if (r[Spend.COUNTED_IN].isNotEmpty()) "Yes" else "")
         v.put("Photo file", if (gas || r[Receipts.PHOTO].isEmpty() && r[Receipts.LINK].isEmpty()) "" else photoName(r))
         return v
     }
+
+    /** A receipt's category: what Claude read (or was picked), else Parts when it's tagged to a job. */
+    fun category(r: LogEntry): String = r["category"].trim().ifEmpty { if (r[Receipts.JOB_ID].isNotEmpty()) "Parts" else "Receipt" }
 
     /** Short reference on the row and in the photo's name: R-1a2b3c (receipt) or G-1a2b3c (gas). */
     fun ref(r: LogEntry) = (if (r.kind == LogKind.GAS.name) "G-" else "R-") + r.id.filter { it.isLetterOrDigit() }.take(6)

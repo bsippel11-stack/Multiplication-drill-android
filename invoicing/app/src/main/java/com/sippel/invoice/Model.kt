@@ -22,7 +22,7 @@ fun Job.untouched(start: Invoice, photos: Int = 0): Boolean {
     fun Invoice.typed() = copy(items = items.filterNot { it.isBlank() }, name = name.trim(), phone = phone.trim(),
         street = street.trim(), city = city.trim(), state = state.trim(), zip = zip.trim(), notes = notes.trim(),
         total = total.trim(), expenses = expenses.trim(), mileage = mileage.trim())
-    return pdfAt == 0L && visitAt == 0L && orders.isEmpty() && photos == 0 && invoice.typed() == start.typed()
+    return pdfAt == 0L && visitAt == 0L && orders.isEmpty() && partCosts.isEmpty() && photos == 0 && invoice.typed() == start.typed()
 }
 
 /** What goes on the invoice or quote. */
@@ -176,6 +176,8 @@ data class Job(
     val eventId: Long = 0,
     /** Parts ordered for the job that have to arrive before the visit. */
     val orders: List<Order> = emptyList(),
+    /** Parts the parts search put in the expenses (estimates until a receipt covers them). */
+    val partCosts: List<PartCost> = emptyList(),
 ) : Record {
     /** The day the last part still on its way should arrive ("" = nothing on order). */
     fun partsBy(): String = orders.filter { it.status != Order.DELIVERED && it.expected.isNotBlank() }.maxOfOrNull { it.expected }.orEmpty()
@@ -193,6 +195,7 @@ data class Job(
         .put("lat", lat).put("lon", lon)
         .put("updated", updated).put("uploaded", uploaded).put("visitAt", visitAt).put("eventId", eventId)
         .put("orders", JSONArray(orders.map { it.toJson() }))
+        .put("partCosts", JSONArray(partCosts.map { it.toJson() }))
 
     companion object {
         fun fromJson(o: JSONObject) = Job(
@@ -201,7 +204,31 @@ data class Job(
             o.optBoolean("milesFromTrips", true), o.optDouble("lat", 0.0), o.optDouble("lon", 0.0),
             o.optLong("updated"), o.optLong("uploaded"), o.optLong("visitAt"), o.optLong("eventId"),
             o.optJSONArray("orders")?.let { a -> (0 until a.length()).map { Order.fromJson(a.getJSONObject(it)) } }.orEmpty(),
+            o.optJSONArray("partCosts")?.let { a -> (0 until a.length()).map { PartCost.fromJson(a.getJSONObject(it)) } }.orEmpty(),
         )
+    }
+}
+
+/**
+ * A part the parts search priced for a job: its cost with tax went into the job's expenses.
+ * [receipt]: the scanned receipt that covers it (then the receipt's real total counts instead).
+ */
+data class PartCost(
+    val id: String = newId(),
+    val name: String,
+    /** The product picked, e.g. "SharkBite 1/2 in. Push-to-Connect Coupling". */
+    val title: String = "",
+    val shop: String = "",
+    val cost: String,
+    val at: Long = System.currentTimeMillis(),
+    val receipt: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("title", title).put("shop", shop)
+        .put("cost", cost).put("at", at).put("receipt", receipt)
+
+    companion object {
+        fun fromJson(o: JSONObject) = PartCost(o.optString("id").ifEmpty { newId() }, o.optString("name"), o.optString("title"),
+            o.optString("shop"), o.optString("cost"), o.optLong("at"), o.optString("receipt"))
     }
 }
 
@@ -316,6 +343,7 @@ enum class LogKind(val title: String, val tab: String, val fields: List<LogField
     /** A scanned receipt: Claude fills these in from the photo; the photo goes to Google Drive. */
     RECEIPT("Receipt", SPEND_TAB, listOf(
         LogField("store", "Store"),
+        LogField("category", "Category (Parts, Gas, Car repair, Tools…)"),
         LogField("total", "Total $", number = true, money = true),
         LogField("job", "For job"),
         LogField("items", "Items (one per line)"),
@@ -324,6 +352,8 @@ enum class LogKind(val title: String, val tab: String, val fields: List<LogField
 
     companion object {
         /** Quick picks for an expense's category. */
+        /** What a scanned receipt is for: the Category column of Gas & Receipts. */
+        val RECEIPT_CATEGORIES = listOf("Parts", "Gas", "Car repair", "Tools", "Supplies", "Other")
         val CATEGORIES = listOf("Tools", "Supplies", "Phone", "Insurance", "License / permits", "Truck", "Meals", "Office", "Advertising", "Other")
     }
 

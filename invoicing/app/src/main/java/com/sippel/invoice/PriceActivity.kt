@@ -713,6 +713,12 @@ class PriceActivity : Activity() {
                 // What the parts really cost with tax (to the cent) goes in the job's expenses.
                 .putExtra(RESULT_COST, Parts.round(t.total).toString()).putExtra(RESULT_DETAIL, describe).putExtra(RESULT_ACTION, action)
                 .putExtra(RESULT_MORE, more)
+                // Each part, its store and its cost with tax: matched later against the receipt, so it isn't counted twice.
+                .putExtra(RESULT_PARTS, org.json.JSONArray(lines.filter { it.title != "skipped" }.map { p ->
+                    PartCost(name = (if (p.part.qty > 1) "${p.part.qty} × " else "") + p.part.name, title = p.title,
+                        shop = p.shop?.title.orEmpty(),
+                        cost = Parts.round(p.each * p.part.qty * (1 + rate / 100)).toString()).toJson()
+                }).toString())
                 .putExtra(RESULT_ARRIVES, arrives).putExtra(RESULT_STORE, orderStore).putExtra(RESULT_URL, orderUrl.ifBlank { web.url.orEmpty() }))
             finish()
         }
@@ -810,6 +816,8 @@ class PriceActivity : Activity() {
         /** Has to ship: arrives by "2026-12-29" ("" = local), from [RESULT_STORE], its page [RESULT_URL]. */
         const val RESULT_ARRIVES = "arrives"
         const val RESULT_STORE = "store"
+        /** JSON list of PartCost: each part priced, for matching against receipts. */
+        const val RESULT_PARTS = "parts"
         const val RESULT_URL = "url"
         /** How many lines are already waiting for the quote (for the button's wording). */
         const val EXTRA_IN_QUOTE = "inQuote"

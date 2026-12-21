@@ -71,7 +71,7 @@ object Receipts {
     fun matches(r: LogEntry, query: String): Boolean {
         val words = query.lowercase().split(Regex("\\s+")).map { it.trim().removePrefix("$").replace(",", "") }.filter { it.isNotEmpty() }
         if (words.isEmpty()) return true
-        val hay = listOf(r["store"], r["total"], r[ITEMS], r["job"], r["notes"], r.date).joinToString(" ").lowercase().replace(",", "")
+        val hay = listOf(r["store"], r["total"], r[ITEMS], r["job"], r["notes"], r["category"], r.date).joinToString(" ").lowercase().replace(",", "")
         return words.all { w ->
             val n = w.toDoubleOrNull()
             if (n != null) {

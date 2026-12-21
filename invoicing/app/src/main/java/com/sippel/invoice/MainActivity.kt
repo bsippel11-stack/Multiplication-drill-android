@@ -520,6 +520,17 @@ class MainActivity : Activity() {
         header("For your records")
         col.addView(label("Expenses", 13f))
         val expenses = field("Expenses", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, inv.expenses)
+        // What's in the expenses: parts-search estimates and scanned receipts, so nothing counts twice.
+        val countedHere = store.logs().filter { it[Spend.COUNTED_IN] == id }
+        if (job.partCosts.isNotEmpty() || countedHere.isNotEmpty()) {
+            val lines = mutableListOf<String>()
+            if (job.partCosts.isNotEmpty()) lines += "From the parts search:\n" + Spend.summary(job) { rid -> store.log(rid)?.let(Sync::ref) ?: "?" }
+            if (countedHere.isNotEmpty()) lines += "Receipts counted: " + countedHere.joinToString { r ->
+                "${Sync.ref(r)} ${r["store"]} ${Invoice.money(r["total"])?.let(Invoice::dollars).orEmpty()}".replace(Regex("\\s+"), " ") }
+            val waiting = store.logs().filter { it.kind == LogKind.RECEIPT.name && it[Receipts.JOB_ID] == id && it[Spend.COUNTED_IN].isEmpty() }
+            if (waiting.isNotEmpty()) lines += "⚠ Receipt not in the expenses yet: " + waiting.joinToString { Sync.ref(it) } + " (open it in Receipts)"
+            col.addView(label(lines.joinToString("\n"), 13f))
+        }
         col.addView(label("Mileage", 13f), lp(top = 6))
         val mileage = field("Mileage", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, inv.mileage)
         val loadedMileage = inv.mileage
@@ -678,7 +689,7 @@ class MainActivity : Activity() {
         if (lines.isEmpty()) return
         val inv = Quoting.invoice(lines)
         Quoting.clear(this)
-        startQuote(inv, Quoting.orders(lines))
+        startQuote(inv, Quoting.orders(lines), Quoting.partCosts(lines))
     }
 
     /**
@@ -773,13 +784,15 @@ class MainActivity : Activity() {
         val detail = data.getStringExtra(PriceActivity.RESULT_DETAIL).orEmpty()
         val id = priceJob
         val more = data.getBooleanExtra(PriceActivity.RESULT_MORE, false)
+        val parts = data.getStringExtra(PriceActivity.RESULT_PARTS)?.let { runCatching { Quoting.partCosts(org.json.JSONArray(it)) }.getOrNull() }
+            .orEmpty().ifEmpty { listOf(PartCost(name = desc, title = detail, cost = cost)) }
         val order = data.getStringExtra(PriceActivity.RESULT_ARRIVES)?.takeIf { it.isNotBlank() }?.let {
             Order(product = desc, store = data.getStringExtra(PriceActivity.RESULT_STORE).orEmpty(),
                 url = data.getStringExtra(PriceActivity.RESULT_URL).orEmpty(), expected = it)
         }
         // Priced parts only ever make a quote. Each priced product waits in the list until "Quote now".
         if (id == null) {
-            Quoting.add(this, Quoting.Line(desc, amount, cost, detail.takeIf { !it.equals(desc, true) }.orEmpty(), order))
+            Quoting.add(this, Quoting.Line(desc, amount, cost, detail.takeIf { !it.equals(desc, true) }.orEmpty(), order, parts))
             if (more) {
                 current() // the parts screen again, now listing what's on the quote
                 toast("Added $desc: $$amount. Pick the next one.")
@@ -790,18 +803,31 @@ class MainActivity : Activity() {
         val job = store.job(id) ?: return
         val inv = job.invoice
         // The parts cost (with tax) always goes in the expenses; on the quote, the price with labor too.
-        val withCost = inv.copy(expenses = Invoice.addExpense(inv.expenses, cost))
+        // A part on a receipt already counted in this job's expenses isn't added again.
+        val counted = store.logs().filter { it[Spend.COUNTED_IN] == id }
+        val marked = parts.map { p -> Spend.alreadyPaid(p, counted)?.let { r -> p.copy(receipt = r.id) } ?: p }
+        val paid = marked.filter { it.receipt.isNotEmpty() }
+        val addCost = if (paid.isEmpty()) Invoice.money(cost) ?: java.math.BigDecimal.ZERO
+            else Spend.sum(marked.filter { it.receipt.isEmpty() })
+        val withCost = inv.copy(expenses = Spend.adjust(inv.expenses, addCost))
         val next = if (action == PriceActivity.ACTION_EXPENSES) withCost else {
             val items = withCost.items.toMutableList()
             val blank = items.indexOfFirst { it.description.isBlank() && it.amount.isBlank() }
             if (blank >= 0) items[blank] = Item(desc, amount) else items += Item(desc, amount)
             withCost.copy(items = items, kind = Invoice.KINDS[0])
         }
-        store.put(job.copy(invoice = next, orders = job.orders + listOfNotNull(order), updated = System.currentTimeMillis()))
+        store.put(job.copy(invoice = next, orders = job.orders + listOfNotNull(order), partCosts = job.partCosts + marked,
+            updated = System.currentTimeMillis()))
         if (job.pdfAt > 0) Sync.schedule(this)
         leaving = null
         if (more) current() else goBack()
-        toast(if (action == PriceActivity.ACTION_EXPENSES) "Added $$cost to expenses" else "Added $desc: $$amount (parts $$cost with tax in expenses)")
+        toast(when {
+            paid.isNotEmpty() -> "Added $desc. ${paid.joinToString { it.name }}: already in expenses from receipt " +
+                paid.mapNotNull { p -> store.log(p.receipt)?.let(Sync::ref) }.distinct().joinToString() + ", not added again" +
+                (if (addCost.signum() > 0) ". Rest ${Invoice.dollars(addCost)} added." else ".")
+            action == PriceActivity.ACTION_EXPENSES -> "Added $$cost to expenses"
+            else -> "Added $desc: $$amount (parts $$cost with tax in expenses)"
+        })
     }
 
     private var priceJob: String? = null
@@ -810,11 +836,11 @@ class MainActivity : Activity() {
      * A quote from a price check: pick the customer (or a new one), then when you're going out;
      * it's put in Upcoming jobs and your calendar.
      */
-    private fun startQuote(draft: Invoice, orders: List<Order> = emptyList()) {
+    private fun startQuote(draft: Invoice, orders: List<Order> = emptyList(), parts: List<PartCost> = emptyList()) {
         fun make(who: Invoice?) {
             val inv = if (who == null) draft else draft.copy(name = who.name, phone = who.phone, street = who.street,
                 city = who.city, state = who.state, zip = who.zip)
-            val j = store.create(Job(invoice = inv, orders = orders))
+            val j = store.create(Job(invoice = inv, orders = orders, partCosts = parts))
             show({ jobScreen(j.id) })
             scheduleVisit(j.id)
         }
@@ -1435,7 +1461,9 @@ class MainActivity : Activity() {
         fun clash(at: Long) = booked.firstOrNull { it.start < at + minutes * 60_000L && it.end > at }
 
         val initialAt = initial?.takeIf { it >= startOf(first) }
-        var day = initialAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: first
+        var day = initialAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+            // Past 6 PM today there's no time left to pick: start on tomorrow.
+            ?: if (first == today && System.currentTimeMillis() > startOf(today) + 18 * 3_600_000L) first.plusDays(1) else first
         var minuteOfDay = initialAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).let { z -> z.hour * 60 + z.minute } } ?: 9 * 60
         Problems.step("visit picker: $title, from $first")
 
@@ -1444,10 +1472,13 @@ class MainActivity : Activity() {
         val daySpin = spinner()
         val timeSpin = spinner()
         val note = label("", 13f)
+        // What's picked, big at the top (the dropdowns' own text can be cut off on some phones).
+        val picked = label("", 20f, bold = true).apply { setTextColor(brand); setPadding(dp(4), dp(4), dp(4), dp(8)) }
+        box.addView(picked)
         box.addView(label("Day", 12f).apply { alpha = 0.7f })
-        box.addView(daySpin, LinearLayout.LayoutParams(-1, dp(48)))
-        box.addView(label("Time", 12f).apply { alpha = 0.7f })
-        box.addView(timeSpin, LinearLayout.LayoutParams(-1, dp(48)))
+        box.addView(daySpin, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+        box.addView(label("Time", 12f).apply { alpha = 0.7f; setPadding(dp(4), dp(8), dp(4), dp(2)) })
+        box.addView(timeSpin, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
         box.addView(note)
         box.addView(label("📅 Coming up on your calendar", 15f, bold = true).apply { setTextColor(brand); setPadding(dp(4), dp(14), dp(4), dp(2)) })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1465,6 +1496,7 @@ class MainActivity : Activity() {
         lateinit var drawTimes: () -> Unit
         fun showNote() {
             val at = startOf(day) + minuteOfDay * 60_000L
+            picked.text = "📅 ${day.format(dayName)} at ${hma.format(Date(at))}"
             val c = clash(at)
             note.text = if (c == null) "✓ Nothing else then" else "⚠ Overlaps: ${hma.format(Date(c.start))}–${hma.format(Date(c.end))} ${c.title}"
             note.setTextColor(if (c == null) 0xFF2E7D32.toInt() else 0xFFB00020.toInt())
@@ -1472,7 +1504,7 @@ class MainActivity : Activity() {
         fun drawDays() {
             if (day !in days) days = (days + day).sorted()
             val items = days.map { dayText(it) } + "📅 Other day…"
-            daySpin.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
+            daySpin.adapter = pickAdapter(items)
             daySpin.setSelection(days.indexOf(day), false)
         }
         drawTimes = {
@@ -1483,7 +1515,7 @@ class MainActivity : Activity() {
                 val at = startOf(day) + m * 60_000L
                 hma.format(Date(at)) + (clash(at)?.let { "  ·  busy: ${it.title.take(28)}" } ?: "")
             } + "🕒 Other time…"
-            timeSpin.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
+            timeSpin.adapter = pickAdapter(items)
             slots.indexOf(minuteOfDay).takeIf { it >= 0 }?.let { timeSpin.setSelection(it, false) }
             showNote()
         }
@@ -1875,11 +1907,12 @@ class MainActivity : Activity() {
             else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, old?.get(f.key).orEmpty())
         }
         if (kind == LogKind.GAS) col.addView(label("Fill in any two of total, gallons and price; the app works out the third.", 13f))
-        if (kind == LogKind.OTHER) {
+        if (kind == LogKind.OTHER || kind == LogKind.RECEIPT) {
             val category = inputs.getValue("category")
+            val cats = if (kind == LogKind.RECEIPT) LogKind.RECEIPT_CATEGORIES else LogKind.CATEGORIES
             col.addView(button("Pick a category", filled = false) {
                 AlertDialog.Builder(this).setTitle("Category")
-                    .setItems(LogKind.CATEGORIES.toTypedArray()) { _, i -> category.setText(LogKind.CATEGORIES[i]) }
+                    .setItems(cats.toTypedArray()) { _, i -> category.setText(cats[i]) }
                     .setNegativeButton("Cancel", null).show()
             }, lp(top = 4))
         }
@@ -1891,6 +1924,14 @@ class MainActivity : Activity() {
             // Keeps what isn't on the form (a receipt's photo, its job, its Drive link).
             val entry = (old ?: LogEntry(kind = kind.name)).copy(date = date, values = (old?.values ?: emptyMap()) + v,
                 updated = System.currentTimeMillis())
+            // A receipt counted in a job's expenses: a corrected total changes them by the difference.
+            val was = old?.let { store.log(it.id) }
+            val countedJob = was?.get(Spend.COUNTED_IN)?.takeIf { it.isNotEmpty() }?.let(store::job)
+            if (countedJob != null) {
+                val diff = (Invoice.money(entry["total"]) ?: java.math.BigDecimal.ZERO) - (Invoice.money(was["total"]) ?: java.math.BigDecimal.ZERO)
+                if (diff.signum() != 0) store.put(countedJob.copy(invoice = countedJob.invoice.copy(
+                    expenses = Spend.adjust(countedJob.invoice.expenses, diff)), updated = System.currentTimeMillis()))
+            }
             store.put(entry)
             Sync.schedule(this)
             toast("${kind.title} saved")
@@ -1898,6 +1939,8 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(20) })
         if (old != null) col.addView(button("Delete", filled = false) {
             confirm("Delete this ${kind.title.lowercase()} entry?", "Delete") {
+                // Out of the job's expenses too (the parts-search estimates it replaced count again).
+                store.log(old.id)?.let { uncountReceipt(it) }
                 store.deleteLog(old.id)
                 deletedNote()
                 goBack()
@@ -1942,13 +1985,11 @@ class MainActivity : Activity() {
             val r = runCatching { Receipts.keep(this, entry.id, uri) }
             main.post {
                 r.exceptionOrNull()?.let { Problems.show(this, "Couldn't save the receipt photo", "Scan receipt › shrink and keep the photo", it); return@post }
-                pickJob("Which job is this receipt for?") { job ->
-                    val tagged = tagJob(entry, job)
-                    store.put(tagged)
-                    Sync.schedule(this)
-                    show({ logScreen(LogKind.RECEIPT, tagged.id) })
-                    readReceipt(tagged.id, r.getOrThrow())
-                }
+                // Claude reads it first (store, total, what kind of receipt); only parts ask for a job.
+                store.put(entry)
+                Sync.schedule(this)
+                show({ logScreen(LogKind.RECEIPT, entry.id) })
+                if (settings.claudeKey.isBlank()) askCategory(entry.id) else readReceipt(entry.id, r.getOrThrow(), justScanned = true)
             }
         }
     }
@@ -1958,19 +1999,56 @@ class MainActivity : Activity() {
         updated = System.currentTimeMillis())
 
     /** Quotes and invoices, newest first, plus "Not for a job". */
-    private fun pickJob(title: String, then: (Job?) -> Unit) {
-        val jobs = store.jobs().sortedByDescending { maxOf(it.created, it.visitAt) }.take(40)
-        val labels = listOf("Not for a job (shop / truck)") + jobs.map { j ->
-            listOf("${j.invoice.kind} #${j.shownNumber()}", j.invoice.name.trim(), j.invoice.street.trim()).filter { it.isNotBlank() }.joinToString(" · ")
+    /** [cancelIsNone]: backing out means "not for a job" (a new scan); otherwise backing out changes nothing. */
+    private fun pickJob(title: String, cancelIsNone: Boolean = true, then: (Job?) -> Unit) {
+        // A dropdown: open quotes first, then invoices, newest at the top of each.
+        val jobs = Spend.receiptChoices(store.jobs())
+        if (jobs.isEmpty()) { then(null); return }
+        val labels = jobs.map { j ->
+            listOf((if (j.invoice.kind == Invoice.KINDS[0]) "📋 Quote" else "🧾 Invoice") + " #${j.shownNumber()}",
+                j.invoice.name.trim(), j.invoice.street.trim()).filter { it.isNotBlank() }.joinToString(" · ")
         }
-        AlertDialog.Builder(this).setTitle(title)
-            .setItems(labels.toTypedArray()) { _, i -> then(if (i == 0) null else jobs[i - 1]) }
-            .setOnCancelListener { then(null) }
+        val spinner = android.widget.Spinner(this, android.widget.Spinner.MODE_DROPDOWN).apply { adapter = pickAdapter(labels) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(label("Open quotes are listed first, then invoices, newest at the top.", 13f))
+            addView(spinner, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(6) })
+        }
+        var answered = false
+        AlertDialog.Builder(this).setTitle(title).setView(box)
+            .setPositiveButton("Use this job") { _, _ -> answered = true; then(jobs[spinner.selectedItemPosition]) }
+            .setNeutralButton("Not for a job") { _, _ -> answered = true; then(null) }
+            .setOnDismissListener { if (!answered && cancelIsNone) { answered = true; then(null) } }
             .show()
     }
 
     /** Claude reads the photo and fills in what's still blank (store, total, date, items). */
-    private fun readReceipt(id: String, jpeg: ByteArray? = null) {
+    /** What kind of receipt (no Claude key, or Claude couldn't tell): parts then ask which job. */
+    private fun askCategory(id: String) {
+        val cats = LogKind.RECEIPT_CATEGORIES
+        AlertDialog.Builder(this).setTitle("What's this receipt for?")
+            .setItems(cats.map { c -> when (c) { "Parts" -> "🔧 Parts for a job"; "Gas" -> "⛽ Gas"; "Car repair" -> "🚚 Car repair";
+                "Tools" -> "🛠 Tools"; "Supplies" -> "📦 Supplies"; else -> "Other" } }.toTypedArray()) { _, i ->
+                store.log(id)?.let { store.put(it.copy(values = it.values + ("category" to cats[i]), updated = System.currentTimeMillis())) }
+                Sync.schedule(this)
+                if (cats[i] == "Parts") askPartsJob(id) else if (openReceipt == id) current()
+            }
+            .setNegativeButton("Later", null).show()
+    }
+
+    /** Parts receipt: which open quote or invoice it's for (the dropdown), then the expenses cross-check shows. */
+    private fun askPartsJob(id: String) {
+        val e = store.log(id) ?: return
+        if (e[Receipts.JOB_ID].isNotEmpty()) { if (openReceipt == id) current(); return }
+        pickJob("Parts from ${e["store"].ifBlank { "this receipt" }}: which job?", cancelIsNone = false) { j ->
+            store.log(id)?.let { store.put(tagJob(it, j)) }
+            Sync.schedule(this)
+            if (openReceipt == id) current()
+        }
+    }
+
+    private fun readReceipt(id: String, jpeg: ByteArray? = null, justScanned: Boolean = false) {
         val key = settings.claudeKey
         if (key.isBlank()) { toast("Type the store and total. (With a Claude key in Settings, receipts are read for you.)"); return }
         toast("Claude is reading the receipt…")
@@ -1982,16 +2060,24 @@ class MainActivity : Activity() {
                 val e = store.log(id) ?: return@post
                 r.exceptionOrNull()?.let {
                     Problems.show(this, "Couldn't read the receipt", "Receipt › Claude reading the photo", it, extra = ReceiptReader.lastReport)
+                    if (justScanned) askCategory(id)
                     return@post
                 }
                 val read = r.getOrThrow()
                 fun keep(k: String, v: String) = if (e[k].isBlank() && v.isNotBlank()) k to v else null
-                val add = listOfNotNull(keep("store", read.store), keep("total", read.total), keep(Receipts.ITEMS, read.items.joinToString("\n"))).toMap()
+                val add = listOfNotNull(keep("store", read.store), keep("total", read.total), keep(Receipts.ITEMS, read.items.joinToString("\n")),
+                    keep("category", read.category), keep("gallons", read.gallons)).toMap()
                 store.put(e.copy(values = e.values + add, date = if (read.date.isNotBlank()) read.date else e.date, updated = System.currentTimeMillis()))
                 Sync.schedule(this)
+                val category = store.log(id)?.get("category").orEmpty()
                 toast("Read: ${read.store.ifBlank { "store?" }} ${read.total.takeIf { it.isNotBlank() }?.let { "$$it" } ?: ""}" +
-                    (if (read.note.isNotBlank()) " (${read.note})" else ""))
-                if (openReceipt == id) current()
+                    (if (category.isNotBlank()) " · $category" else "") + (if (read.note.isNotBlank()) " (${read.note})" else ""))
+                when {
+                    !justScanned -> if (openReceipt == id) current()
+                    category.isBlank() -> { if (openReceipt == id) current(); askCategory(id) }
+                    category == "Parts" -> { if (openReceipt == id) current(); askPartsJob(id) }
+                    else -> if (openReceipt == id) current()
+                }
             }
         }
     }
@@ -2057,26 +2143,77 @@ class MainActivity : Activity() {
             else "Goes to Google Drive › Sippel Receipts when there's internet.", 13f))
         val r = hrow()
         r.addView(button(if (e[Receipts.JOB_ID].isBlank()) "Tag a job" else "Change job", filled = false) {
-            pickJob("Which job is this receipt for?") { j -> store.log(e.id)?.let { store.put(tagJob(it, j)); Sync.schedule(this); current() } }
+            pickJob("Which job is this receipt for?", cancelIsNone = false) { j ->
+                store.log(e.id)?.let { now -> store.put(tagJob(if (j?.id == now[Spend.COUNTED_IN]) now else uncountReceipt(now), j)); Sync.schedule(this); current() }
+            }
         }, LinearLayout.LayoutParams(0, dp(50), 1f))
         r.addView(button("Read it again", filled = false) {
             store.log(e.id)?.let { store.put(it.copy(values = it.values - listOf("store", "total", Receipts.ITEMS))) }
             readReceipt(e.id)
         }, LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginStart = dp(6) })
-        val job = e[Receipts.JOB_ID].takeIf { it.isNotBlank() }?.let(store::job)
-        val total = Invoice.money(e["total"])
-        if (job != null && total != null) col.addView(button("Add ${Invoice.dollars(total)} to #${job.shownNumber()}'s expenses", filled = false) {
-            val inv = job.invoice
-            val old = Invoice.money(inv.expenses)
-            val next = when {
-                inv.expenses.isBlank() -> Invoice.plain(total)
-                old != null -> Invoice.plain(old + total)
-                else -> "${inv.expenses.trim()} + ${Invoice.plain(total)}"
-            }
-            store.put(job.copy(invoice = inv.copy(expenses = next), updated = System.currentTimeMillis()))
-            Sync.schedule(this)
-            toast("#${job.shownNumber()} expenses: $$next")
-        }, lp(top = 4))
+        receiptExpenses(e)
+    }
+
+    /**
+     * The receipt and its job's expenses, cross-checked with the parts search: if the search already put
+     * estimates for these parts in the expenses, the receipt's real total replaces them instead of adding on top.
+     */
+    private fun receiptExpenses(e: LogEntry) {
+        val job = e[Receipts.JOB_ID].takeIf { it.isNotBlank() }?.let(store::job) ?: return
+        val total = Invoice.money(e["total"]) ?: return
+        val box = card()
+        col.addView(box, lp(top = 8))
+        if (e[Spend.COUNTED_IN] == job.id) {
+            box.addView(label("✓ ${Invoice.dollars(total)} is in #${job.shownNumber()}'s expenses (${Sync.ref(e)})" +
+                (e[Spend.REPLACED].takeIf { it.isNotBlank() }?.let { "\nIt replaced the parts-search estimates for: $it" } ?: ""), 14f))
+            box.addView(button("Take it out of the expenses", filled = false) {
+                store.log(e.id)?.let { uncountReceipt(it) }
+                Sync.schedule(this); current()
+            }, lp(top = 4))
+            return
+        }
+        val cands = Spend.candidates(job, e)
+        if (cands.isEmpty()) {
+            box.addView(label(if (job.partCosts.any { it.receipt.isEmpty() })
+                "The parts search's estimates in #${job.shownNumber()} are from another store, so this receipt adds on top." else
+                "Not counted in #${job.shownNumber()}'s expenses yet (if you typed it in there yourself before, leave it).", 13f))
+            box.addView(button("Add ${Invoice.dollars(total)} to #${job.shownNumber()}'s expenses", filled = false) { countReceipt(e.id, emptyList()) }, lp(top = 4))
+            return
+        }
+        val est = Spend.sum(cands.map { it.first })
+        box.addView(label("⚠ The parts search already put ${Invoice.dollars(est)} in #${job.shownNumber()}'s expenses for parts from " +
+            "${e["store"].ifBlank { "this store" }}:\n" + cands.joinToString("\n") { (p, s) ->
+                "• ${p.name} ${Invoice.money(p.cost)?.let(Invoice::dollars).orEmpty()}${if (s >= 2) "  (on this receipt)" else ""}" } +
+            "\nCount the receipt instead of those, so nothing is counted twice.", 14f, bold = false))
+        box.addView(button("Use the receipt's ${Invoice.dollars(total)} instead of the estimates", filled = true) {
+            val names = cands.map { (p, _) -> "${p.name} ${Invoice.money(p.cost)?.let(Invoice::dollars).orEmpty()}" }.toTypedArray()
+            val checked = cands.map { it.second >= 2 }.toBooleanArray()
+            if (checked.none { it }) checked.fill(true)
+            AlertDialog.Builder(this).setTitle("Which parts are on this receipt?")
+                .setMultiChoiceItems(names, checked) { _, i, on -> checked[i] = on }
+                .setPositiveButton("Use the receipt") { _, _ -> countReceipt(e.id, cands.filterIndexed { i, _ -> checked[i] }.map { it.first }) }
+                .setNegativeButton("Cancel", null).show()
+        }, lp(top = 6))
+        box.addView(button("It's for other things: add it on top", filled = false) { countReceipt(e.id, emptyList()) }, lp(top = 4))
+    }
+
+    private fun countReceipt(receiptId: String, covered: List<PartCost>) {
+        val r = store.log(receiptId) ?: return
+        val job = store.job(r[Receipts.JOB_ID]) ?: return
+        Problems.step("receipt ${Sync.ref(r)} counted in #${job.shownNumber()}, replacing ${covered.size} estimates")
+        val (j, rec) = Spend.count(job, r, covered)
+        store.put(j); store.put(rec)
+        Sync.schedule(this)
+        toast("#${j.shownNumber()} expenses: ${j.invoice.expenses.let { Invoice.money(it)?.let(Invoice::dollars) ?: it }}")
+        current()
+    }
+
+    /** Takes a receipt out of the job it's counted in; returns the receipt (saved). */
+    private fun uncountReceipt(r: LogEntry): LogEntry {
+        val job = r[Spend.COUNTED_IN].takeIf { it.isNotEmpty() }?.let(store::job) ?: return r
+        val (j, rec) = Spend.uncount(job, r)
+        store.put(j); store.put(rec)
+        return rec
     }
 
     // ---- Expenses: gas, car repairs, anything else, and trips ----
@@ -2571,6 +2708,23 @@ class MainActivity : Activity() {
             setTextColor(brand)
             setPadding(dp(4), dp(18), 0, dp(2))
         })
+    }
+
+    /**
+     * A dropdown's items, drawn by the app: the picked one shows in full (bold, as tall as it needs) in the closed
+     * box, in the theme's text color, so it can't be cut off or vanish on the phone's own spinner style.
+     */
+    private fun pickAdapter(items: List<String>) = object : android.widget.ArrayAdapter<String>(this, 0, items) {
+        private fun row(pos: Int, closed: Boolean) = TextView(context).apply {
+            text = getItem(pos)
+            textSize = if (closed) 17f else 16f
+            if (closed) setTypeface(typeface, Typeface.BOLD)
+            minHeight = dp(48)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        override fun getView(pos: Int, convertView: View?, parent: android.view.ViewGroup) = row(pos, true)
+        override fun getDropDownView(pos: Int, convertView: View?, parent: android.view.ViewGroup) = row(pos, false)
     }
 
     private fun label(s: String, size: Float, bold: Boolean = false) = TextView(this).apply {

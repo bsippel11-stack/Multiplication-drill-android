@@ -12,7 +12,9 @@ import java.math.BigDecimal
 object Quoting {
     data class Line(val description: String, val amount: String, val cost: String, val detail: String = "",
                     /** Set when it has to be shipped. */
-                    val order: Order? = null)
+                    val order: Order? = null,
+                    /** Its parts, store and cost each (for matching receipts later). */
+                    val parts: List<PartCost> = emptyList())
 
     private const val PREFS = "quoting"
 
@@ -20,7 +22,8 @@ object Quoting {
         val a = runCatching { JSONArray(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lines", "[]")) }
             .getOrDefault(JSONArray())
         return (0 until a.length()).map { a.getJSONObject(it) }.map {
-            Line(it.optString("d"), it.optString("a"), it.optString("c"), it.optString("n"), it.optJSONObject("o")?.let(Order::fromJson))
+            Line(it.optString("d"), it.optString("a"), it.optString("c"), it.optString("n"), it.optJSONObject("o")?.let(Order::fromJson),
+                it.optJSONArray("p")?.let(::partCosts).orEmpty())
         }
     }
 
@@ -28,7 +31,8 @@ object Quoting {
         val a = JSONArray()
         lines.forEach {
             a.put(JSONObject().put("d", it.description).put("a", it.amount).put("c", it.cost).put("n", it.detail)
-                .apply { it.order?.let { o -> put("o", o.toJson()) } })
+                .apply { it.order?.let { o -> put("o", o.toJson()) } }
+                .put("p", JSONArray(it.parts.map(PartCost::toJson))))
         }
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lines", a.toString()).apply()
     }
@@ -38,6 +42,10 @@ object Quoting {
     fun clear(c: Context) = write(c, emptyList())
 
     fun orders(lines: List<Line>): List<Order> = lines.mapNotNull { it.order }
+
+    fun partCosts(lines: List<Line>): List<PartCost> = lines.flatMap { it.parts }
+
+    fun partCosts(a: JSONArray): List<PartCost> = (0 until a.length()).mapNotNull { runCatching { PartCost.fromJson(a.getJSONObject(it)) }.getOrNull() }
 
     fun total(lines: List<Line>): BigDecimal = lines.fold(BigDecimal.ZERO) { s, l -> s + (Invoice.money(l.amount) ?: BigDecimal.ZERO) }
 

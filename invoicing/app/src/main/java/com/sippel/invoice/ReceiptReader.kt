@@ -15,13 +15,36 @@ import java.util.Base64
  */
 object ReceiptReader {
 
-    data class Read(val store: String, val date: String, val total: String, val items: List<String>, val note: String = "")
+    data class Read(val store: String, val date: String, val total: String, val items: List<String>, val note: String = "",
+                    /** One of [LogKind.RECEIPT_CATEGORIES], or "" if unsure. */
+                    val category: String = "", val gallons: String = "")
+
+    /** "car repair", "AUTO" → the app's own category names; "" if it's none of them. */
+    fun category(s: String): String {
+        val t = s.trim().lowercase()
+        LogKind.RECEIPT_CATEGORIES.firstOrNull { it.lowercase() == t }?.let { return it }
+        return when {
+            t.isEmpty() -> ""
+            "fuel" in t || "gas" in t -> "Gas"
+            "car" in t || "truck" in t || "auto" in t || "repair" in t -> "Car repair"
+            "tool" in t -> "Tools"
+            "part" in t || "material" in t || "plumb" in t -> "Parts"
+            "suppl" in t || "office" in t -> "Supplies"
+            else -> "Other"
+        }
+    }
 
     private val SYSTEM = """
 You read store receipts for a plumber. Read the photo and answer with only this JSON, nothing else:
 {"store": "store name", "date": "YYYY-MM-DD or empty", "total": "the total paid as a number like 123.45, or empty",
  "items": ["each item as printed, with its price, e.g. 1/2in SharkBite coupling 2 @ 8.98 = 17.96"],
+ "category": "Parts | Gas | Car repair | Tools | Supplies | Other",
+ "gallons": "for fuel, the gallons as a number like 15.2; else empty",
  "note": "empty, or one short sentence if the photo is hard to read"}
+Category: Parts = plumbing parts and materials for customers' jobs (pipe, fittings, valves, fixtures, water heaters).
+Gas = fuel for the truck. Car repair = the truck: service, oil, tires, auto parts, car wash. Tools = tools and
+equipment that last (drills, wrenches, drain snakes, blades, bits). Supplies = shop and office things not for one job
+(gloves, rags, tape bought in bulk, paper). Other = anything else. A receipt with both: the category of most of the money.
 """.trimIndent()
 
     /** Step-by-step report of the last read, for problem reports. */
@@ -74,6 +97,7 @@ You read store receipts for a plumber. Read the photo and answer with only this 
         val items = o.optJSONArray("items")?.let { a -> (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() } }.orEmpty()
         val total = o.optString("total").replace("$", "").replace(",", "").trim().takeIf { it.toDoubleOrNull() != null }.orEmpty()
         val date = o.optString("date").trim().takeIf { Regex("\\d{4}-\\d{2}-\\d{2}").matches(it) }.orEmpty()
-        return Read(o.optString("store").trim(), date, total, items, o.optString("note").trim())
+        val gallons = o.optString("gallons").trim().takeIf { it.toDoubleOrNull() != null }.orEmpty()
+        return Read(o.optString("store").trim(), date, total, items, o.optString("note").trim(), category(o.optString("category")), gallons)
     }
 }
