@@ -10,19 +10,21 @@ import java.io.File
 
 /**
  * Photos of a job (before/after, the old water heater's tag…). Each is kept on the phone,
- * shrunk to 1600 px, and goes up to Google Drive › Sippel Job Photos › "#number name" through
+ * shrunk to 1600 px, and goes up to Google Drive › Sippel Job Photos › address › "#number name" through
  * the sheet script. The camera's full-size original stays in Pictures › Sippel Jobs.
  */
 object JobPhotos {
 
     data class Photo(val id: String = newId(), val jobId: String, val at: Long = System.currentTimeMillis(),
-                     val note: String = "", val original: String = "", val link: String = "") {
+                     val note: String = "", val original: String = "", val link: String = "",
+                     /** The Drive folders it's filed in ("address/#job"), so it moves if the job's address or name changes. */
+                     val place: String = "") {
         fun toJson(): JSONObject = JSONObject().put("id", id).put("job", jobId).put("at", at).put("note", note)
-            .put("original", original).put("link", link)
+            .put("original", original).put("link", link).put("place", place)
 
         companion object {
             fun fromJson(o: JSONObject) = Photo(o.getString("id"), o.getString("job"), o.optLong("at"), o.optString("note"),
-                o.optString("original"), o.optString("link"))
+                o.optString("original"), o.optString("link"), o.optString("place"))
         }
     }
 
@@ -71,14 +73,33 @@ object JobPhotos {
         return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
     }
 
-    /** Photos not in Google Drive yet, whose job still exists. */
-    fun pending(c: Context, store: Store) = all(c).filter { it.link.isEmpty() && store.job(it.jobId) != null && file(c, it.id).exists() }
+    /** Photos not in Google Drive yet, or in the wrong folder there, whose job still exists. */
+    fun pending(c: Context, store: Store) = all(c).filter { p ->
+        val j = store.job(p.jobId) ?: return@filter false
+        if (p.link.isEmpty()) file(c, p.id).exists() else p.place != place(j)
+    }
 
-    /** The folder for a job's photos in Drive: "#12202026-01 Jane Smith". */
-    fun folder(j: Job) = ("#" + j.shownNumber() + " " + j.invoice.name.trim()).trim().replace(Regex("[\\\\/]"), "-")
+    private fun clean(s: String) = s.trim().replace(Regex("[\\\\/]"), "-").replace(Regex("\\s+"), " ")
 
-    fun body(c: Context, p: Photo, j: Job): JSONObject = JSONObject().put("photos", JSONArray().put(JSONObject()
-        .put("id", p.id).put("folder", folder(j))
-        .put("name", "${dateOf(p.at)} ${timeOf(p.at).replace(":", ".")} ${p.id.take(5)}.jpg")
-        .put("image", java.util.Base64.getEncoder().encodeToString(file(c, p.id).readBytes()))))
+    /** The job's folder in Drive: "#12202026-01 Jane Smith". */
+    fun folder(j: Job) = clean("#" + j.shownNumber() + " " + j.invoice.name.trim())
+
+    /** The address folder above it: "123 Main St, Crystal Lake" (every job at a house together). */
+    fun addressFolder(j: Job): String {
+        val a = clean(listOf(j.invoice.street, j.invoice.city).map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", "))
+        return a.ifEmpty { "No address" }
+    }
+
+    fun place(j: Job) = addressFolder(j) + "/" + folder(j)
+
+    fun name(p: Photo) = "${dateOf(p.at)} ${timeOf(p.at).replace(":", ".")} ${p.id.take(5)}.jpg"
+
+    /** Uploads the photo, or (already in Drive) moves it to the job's folder. */
+    fun body(c: Context, p: Photo, j: Job): JSONObject {
+        val o = JSONObject().put("id", p.id).put("folder", folder(j))
+            .put("path", JSONArray().put(addressFolder(j)).put(folder(j))).put("name", name(p))
+        if (p.link.isNotEmpty()) o.put("link", p.link)
+        else o.put("image", java.util.Base64.getEncoder().encodeToString(file(c, p.id).readBytes()))
+        return JSONObject().put("photos", JSONArray().put(o))
+    }
 }

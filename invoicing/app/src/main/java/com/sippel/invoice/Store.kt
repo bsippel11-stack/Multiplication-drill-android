@@ -18,6 +18,8 @@ class Store private constructor(private val file: File) {
     private var customers = mutableListOf<Customer>()
     /** Rows to take out of the sheet: (tab, id). */
     private var deleted = mutableListOf<Pair<String, String>>()
+    /** Sheet layout the saved data matches (2: gas and receipts share one tab). */
+    private var layout = 2
     /** Deleted jobs, entries and trips, kept so they can be brought back. */
     private var trash = mutableListOf<Trashed>()
 
@@ -68,6 +70,11 @@ class Store private constructor(private val file: File) {
         trips.removeAll { it.id == trip.id }; trips += trip
         if (trip.jobId.isNotEmpty()) refreshMiles(trip.jobId)
         save()
+    }
+
+    /** Throws away a job that was never filled in (no Undo: there's nothing to bring back). */
+    @Synchronized fun discard(id: String) {
+        if (jobs.removeAll { it.id == id && it.uploaded == 0L }) save()
     }
 
     @Synchronized fun deleteJob(id: String, now: Long = System.currentTimeMillis()) {
@@ -188,6 +195,15 @@ class Store private constructor(private val file: File) {
             deleted = list("deleted") { it.getString("tab") to it.getString("id") }
             trash = list("trash", Trashed::fromJson)
             customers = list("customers", Customer::fromJson)
+            // v2.39: gas and receipts moved from their own tabs to "Gas & Receipts": send them again, take the old rows out.
+            if (o.optInt("layout") < 2) {
+                val old = mapOf(LogKind.GAS.name to "Gas", LogKind.RECEIPT.name to "Receipts")
+                logs.filter { it.uploaded > 0 && it.kind in old }.forEach { deleted += old.getValue(it.kind) to it.id }
+                logs = logs.map { if (it.uploaded > 0 && it.kind in old) it.copy(updated = maxOf(it.updated, it.uploaded + 1)) else it }
+                    .toMutableList()
+                layout = 2
+                save()
+            }
             // Jobs from before day numbers: number them by day, in the order they were made.
             val old = jobs.filter { !NUMBER.matches(it.number) }.sortedBy { it.created }
             if (old.isNotEmpty()) {
@@ -209,6 +225,7 @@ class Store private constructor(private val file: File) {
             .put("customers", JSONArray(customers.map { it.toJson() }))
             .put("deleted", JSONArray(deleted.map { JSONObject().put("tab", it.first).put("id", it.second) }))
             .put("trash", JSONArray(trash.map { it.toJson() }))
+            .put("layout", layout)
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }

@@ -43,9 +43,9 @@ class ReceiptsTest {
         val f = File.createTempFile("receipt", ".jpg").apply { writeBytes(byteArrayOf(1, 2, 3)); deleteOnExit() }
         val r = receipt("store" to "Menards", "total" to "45.99", Receipts.PHOTO to "content://x", Receipts.JOB_ID to "j")
         val row = Sync.payload(listOf(r), emptyList(), receipt = { f }) { null }.getJSONArray("rows").getJSONObject(0)
-        assertEquals("Receipts", row.getString("tab"))
+        assertEquals(SPEND_TAB, row.getString("tab"))
         assertEquals("AQID", row.getString("image"))
-        assertTrue(row.getString("imageName").startsWith("Receipt 2026-12-18 Menards"))
+        assertTrue(row.getString("imageName").startsWith("2026-12-18 Menards \$45.99 R-"))
         val v: JSONObject = row.getJSONObject("values")
         assertEquals(45.99, v.getDouble("Total"), 0.0)
         assertFalse("hidden values aren't columns", v.has("photo") || v.has("jobId"))

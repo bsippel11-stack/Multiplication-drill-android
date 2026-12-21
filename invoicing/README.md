@@ -148,3 +148,14 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
   A script with a mistake is refused before it's kept; if a kept one fails to start, Settings says so.
 - The script names every Google service an update could need, so Google asks for those permissions once, at the
   last manual deploy. One last manual update is needed for sheets running a script from before v2.38.
+
+## v2.39 — Gas & Receipts tab, photos by address, blank quotes not kept, Undo at the bottom
+
+- Gas and receipts go to one sheet tab, **Gas & Receipts**, with a **Category** column (Gas / Receipt) and shared
+  columns (Store, Total, Gallons, Price per gallon, Odometer, For job, Items, Notes, Ref, Photo file, Photo).
+  Rows already in the old Gas and Receipts tabs move over by themselves (sent again, old rows taken out).
+- Receipt photos (Google Drive › Sippel Receipts) are named `2026-12-21 Home Depot $45.67 R-1a2b3c.jpg`; the row's
+  **Ref** and **Photo file** columns match the name. Photos already in Drive are renamed (sheet script v3).
+- Job photos: Drive › Sippel Job Photos › address › "#job name". Photos already uploaded move there (script v3).
+- A new quote or invoice backed out of (or Done) with nothing added isn't saved.
+- **↩ Undo** sits at the bottom of home, above Settings, when something was deleted.

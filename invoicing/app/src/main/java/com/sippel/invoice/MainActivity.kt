@@ -64,6 +64,8 @@ class MainActivity : Activity() {
 
     private lateinit var scroll: ScrollView
     private lateinit var footer: LinearLayout
+    /** Undo (Recently deleted), at the bottom above Settings; shown when something was deleted. */
+    private lateinit var undoButton: View
     private lateinit var col: LinearLayout
 
     /** Screens to go back to. */
@@ -80,10 +82,12 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         Problems.install(this)
         scroll = ScrollView(this).apply { isFillViewport = true }
-        // Settings sits pinned at the bottom of the home screen.
+        // Undo and Settings sit pinned at the bottom of the home screen.
         footer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(6), dp(16), dp(8))
+            undoButton = button("↩ Undo", filled = false) { show({ trashScreen() }) }.apply { visibility = View.GONE }
+            addView(undoButton, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(6) })
             addView(button("⚙ Settings", filled = false) { show({ settingsScreen() }) }, LinearLayout.LayoutParams(-1, dp(52)))
         }
         val root = LinearLayout(this).apply {
@@ -158,6 +162,9 @@ class MainActivity : Activity() {
         refreshPerms = null
         leaving?.invoke()
         leaving = null
+        // Done (back to home) on a blank new job doesn't keep it either; going deeper (prices, visit) does nothing yet.
+        if (root) onJob?.let { dropIfBlank(it) }
+        onJob = null
         stopTicker()
         if (root) back.clear() else back.addLast(current)
         current = screen
@@ -165,10 +172,29 @@ class MainActivity : Activity() {
         scroll.scrollTo(0, 0)
     }
 
+    /** New jobs and what the app put in them, to throw away if backed out of with nothing added. */
+    private val fresh = mutableMapOf<String, Invoice>()
+    /** The job whose screen is showing, if any. */
+    private var onJob: String? = null
+
+    /** Leaving a job screen: a new quote/invoice nothing was added to isn't kept. */
+    private fun dropIfBlank(id: String?) {
+        val start = fresh[id ?: return] ?: return
+        val j = store.job(id) ?: return
+        if (j.untouched(start, JobPhotos.forJob(this, id).size)) {
+            store.discard(id)
+            Problems.step("empty ${start.kind.lowercase()} #${j.shownNumber()} not kept")
+            toast("Empty ${start.kind.lowercase()} not saved")
+        }
+        fresh.remove(id)
+    }
+
     private fun goBack() {
         refreshPerms = null
         leaving?.invoke()
         leaving = null
+        onJob?.let { dropIfBlank(it) }
+        onJob = null
         stopTicker()
         current = back.removeLastOrNull() ?: { home() }
         current()
@@ -234,13 +260,7 @@ class MainActivity : Activity() {
         }
         val sync = label("", 14f).apply { setPadding(dp(4), dp(10), dp(4), dp(6)) }
         col.addView(sync)
-        val trash = store.trash()
-        if (trash.isNotEmpty()) {
-            val recent = trash.count { System.currentTimeMillis() - it.at < Trashed.HOLD_MS }
-            col.addView(button("↩ Undo · Recently deleted (${trash.size}${if (recent > 0) ", $recent in the last hour" else ""})", filled = false) {
-                show({ trashScreen() })
-            }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(4) })
-        }
+        undoButton.visibility = if (store.trash().isNotEmpty()) View.VISIBLE else View.GONE
         fun drawSync() {
             val n = store.pending().size + store.deleted().size
             sync.text = when {
@@ -621,7 +641,7 @@ class MainActivity : Activity() {
         // Saves (leaving does) and goes straight home, however many screens deep.
         col.addView(button("✓ Done", filled = true) {
             show({ home() }, root = true)
-            toast("${kind} #${store.job(id)?.shownNumber().orEmpty()} saved")
+            store.job(id)?.let { toast("${kind} #${it.shownNumber()} saved") }
         }, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(16) })
 
         col.addView(button("Delete this job", filled = false) {
@@ -638,6 +658,7 @@ class MainActivity : Activity() {
         }, lp(top = 32))
 
         leaving = { save() }
+        onJob = id
     }
 
     /** An upcoming job opened from home: you're there to do the work, so a quote becomes the invoice. */
@@ -1348,6 +1369,7 @@ class MainActivity : Activity() {
             val inv = Invoice(kind = kind, name = found?.name.orEmpty(), phone = phone,
                 street = past?.street.orEmpty(), city = past?.city.orEmpty(), state = past?.state.orEmpty(), zip = past?.zip.orEmpty())
             val j = store.create(Job(invoice = inv))
+            fresh[j.id] = j.invoice
             Problems.step("new ${kind.lowercase()} #${j.shownNumber()}" + if (caller != null) " for the caller" else "")
             show({ jobScreen(j.id) })
             if (caller != null) toast(if (past != null) "Filled in from their last job" else "Caller's number filled in")
@@ -1780,6 +1802,7 @@ class MainActivity : Activity() {
 
     private fun newJobFor(p: Customers.Profile, kind: String) {
         val j = store.create(Job(invoice = p.invoice().copy(kind = kind)))
+        fresh[j.id] = j.invoice
         Problems.step("new ${kind.lowercase()} for a customer from search")
         show({ jobScreen(j.id) })
     }
@@ -2646,7 +2669,7 @@ class MainActivity : Activity() {
             "3. Deploy › New deployment › type: Web app. Execute as: Me. Who has access: Anyone. Deploy, " +
             "then allow access (Advanced › Go to project).\n" +
             "4. Copy the Web app link, get it to this phone (text or email it to yourself), tap Paste link, then Test it.\n" +
-            "The tabs (Invoices, Trips, Gas, Car repairs, Expenses, Receipts) are made by themselves.\n" +
+            "The tabs (Invoices, Trips, Gas & Receipts, Car repairs, Expenses) are made by themselves.\n" +
             "Updates after that come from the phone (⬆ Update the sheet script, or by themselves after an app update).\n" +
             "If the sheet has a script from before v2.38, update it on a computer one last time: paste the new script and Save, " +
             "then Deploy › Manage deployments › ✏ › Version: New version › Deploy, and allow access again (it asks for Gmail and " +

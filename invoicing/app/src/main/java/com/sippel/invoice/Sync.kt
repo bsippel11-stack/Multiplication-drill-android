@@ -85,9 +85,14 @@ object Sync {
             if (sent == 0) store.clearDeleted(deletes)
             sent += batch.size
         }
-        // Job photos, one at a time (they're big).
+        // Job photos, one at a time (they're big). Moving ones already in Drive needs script version 3.
+        var canMove: Boolean? = null
         for (p in JobPhotos.pending(c, store)) {
             val job = store.job(p.jobId) ?: continue
+            if (p.link.isNotEmpty()) {
+                if (canMove == null) canMove = runCatching { SheetScript.status(settings.sheetUrl).version >= 3 }.getOrDefault(false)
+                if (canMove != true) continue
+            }
             val reply = try {
                 Net.post(settings.sheetUrl, JobPhotos.body(c, p, job).toString().toByteArray(), "application/json", 90_000)
             } catch (e: IOException) { return Result(sent, e.message) }
@@ -96,7 +101,7 @@ object Sync {
             val link = answer.optJSONObject("links")?.optString(p.id).orEmpty()
             // An older script ignores photos: don't send them again and again.
             if (link.isEmpty()) return Result(sent, OLD_SCRIPT)
-            JobPhotos.update(c, p.id) { it.copy(link = link) }
+            JobPhotos.update(c, p.id) { it.copy(link = link, place = JobPhotos.place(job)) }
             sent++
         }
         settings.lastSync = "${dateOf(System.currentTimeMillis())} ${timeOf(System.currentTimeMillis())}"
@@ -184,25 +189,58 @@ object Sync {
                     .put("For", r.label)
                     .put("Address", r.address)
                     .put("Notes", r.notes))
-                is LogEntry -> {
+                is LogEntry -> if (r.kind == LogKind.GAS.name || r.kind == LogKind.RECEIPT.name) {
+                    val v = spendValues(r)
+                    o.put("tab", SPEND_TAB).put("values", v)
+                    if (r.kind == LogKind.RECEIPT.name) {
+                        // The photo goes to Google Drive › Sippel Receipts once, named so the sheet's row finds it.
+                        val link = r[Receipts.LINK]
+                        val f = receipt(r.id)
+                        o.put("imageName", v.getString("Photo file"))
+                        if (link.isNotEmpty()) o.put("renameLink", link).also { v.put("Photo", link) }
+                        else if (f != null && f.exists()) o.put("image", encode(f.readBytes()))
+                    }
+                } else {
                     val kind = LogKind.valueOf(r.kind)
                     val v = JSONObject().put("Date", r.date)
                     for (f in kind.fields) v.put(f.label.removeSuffix(" $").trim(), if (f.number) number(r[f.key]) else r[f.key].trim())
                     o.put("tab", kind.tab).put("values", v)
-                    if (kind == LogKind.RECEIPT) {
-                        // The photo goes to Google Drive once (Sippel Receipts folder), then it's only linked.
-                        val link = r[Receipts.LINK]
-                        val f = receipt(r.id)
-                        if (link.isNotEmpty()) v.put("Photo", link)
-                        else if (f != null && f.exists()) o.put("imageName", "Receipt ${r.date} ${r["store"]} ${r.id.take(6)}.jpg".replace(Regex("\\s+"), " "))
-                            .put("image", encode(f.readBytes()))
-                    }
                 }
             }
             rows.put(o)
         }
         return JSONObject().put("rows", rows)
             .put("delete", JSONArray(deletes.map { JSONObject().put("tab", it.first).put("id", it.second) }))
+    }
+
+    /** A gas or receipt row of the "Gas & Receipts" tab. */
+    fun spendValues(r: LogEntry): JSONObject {
+        val gas = r.kind == LogKind.GAS.name
+        val ref = ref(r)
+        val v = JSONObject()
+            .put("Date", r.date)
+            .put("Category", if (gas) "Gas" else "Receipt")
+            .put("Store", (if (gas) r["station"] else r["store"]).trim())
+            .put("Total", number(r["total"]))
+            .put("Gallons", if (gas) number(r["gallons"]) else "")
+            .put("Price per gallon", if (gas) number(r["price"]) else "")
+            .put("Odometer", if (gas) number(r["odometer"]) else "")
+            .put("For job", if (gas) "" else r["job"].trim())
+            .put("Items", if (gas) "" else r["items"].trim())
+            .put("Notes", r["notes"].trim())
+            .put("Ref", ref)
+        v.put("Photo file", if (gas || r[Receipts.PHOTO].isEmpty() && r[Receipts.LINK].isEmpty()) "" else photoName(r))
+        return v
+    }
+
+    /** Short reference on the row and in the photo's name: R-1a2b3c (receipt) or G-1a2b3c (gas). */
+    fun ref(r: LogEntry) = (if (r.kind == LogKind.GAS.name) "G-" else "R-") + r.id.filter { it.isLetterOrDigit() }.take(6)
+
+    /** "2026-12-21 Home Depot \$45.67 R-1a2b3c.jpg": sorts by date in Drive, and the Ref finds the row. */
+    fun photoName(r: LogEntry): String {
+        val total = Invoice.money(r["total"])?.let { " " + Invoice.dollars(it) }.orEmpty()
+        val store = r["store"].trim().replace(Regex("[\\\\/:*?\"<>|]"), "-").ifEmpty { "Receipt" }
+        return "${r.date} $store$total ${ref(r)}.jpg".replace(Regex("\\s+"), " ")
     }
 
     /** Numbers go up as numbers so the sheet can add them; anything else as typed. */

@@ -14,7 +14,7 @@
  * a Drive folder named "Sippel Invoices" and linked in the PDF column.
  */
 
-var SCRIPT_VERSION = 2;
+var SCRIPT_VERSION = 3;
 
 function doGet(e) {
   loadUpdate_();
@@ -105,7 +105,7 @@ function oldCustomers(source) {
   } catch (err) {
     return json({ ok: false, error: 'Could not open the old tracker: ' + err });
   }
-  var skip = ['Invoices', 'Trips', 'Gas', 'Car repairs'];
+  var skip = ['Invoices', 'Trips', 'Gas', 'Receipts', 'Gas & Receipts', 'Car repairs', 'Expenses'];
   var rows = [];
   var tabs = [];
   ss.getSheets().forEach(function (sh) {
@@ -146,12 +146,16 @@ function appPost(e) {
         var photo = saveFile('Sippel Receipts', r.imageName || (r.id + '.jpg'), r.image, 'image/jpeg');
         values['Photo'] = photo;
         links[r.id] = photo;
+      } else if (r.renameLink && r.imageName) {
+        // Already in Drive: give it the name the sheet's row uses.
+        var fid = String(r.renameLink).match(/[-\w]{25,}/);
+        if (fid) { try { var f = DriveApp.getFileById(fid[0]); if (f.getName() !== r.imageName) f.setName(r.imageName); } catch (err) {} }
       }
       upsert(tab(r.tab), r.id, values);
     });
-    // Job photos: Google Drive › Sippel Job Photos › "#number name".
+    // Job photos: Google Drive › Sippel Job Photos › address › "#number name".
     (body.photos || []).forEach(function (ph) {
-      links[ph.id] = savePhoto(ph.folder || 'Other', ph.name || (ph.id + '.jpg'), ph.image);
+      links[ph.id] = savePhoto(ph.path || [ph.folder || 'Other'], ph.name || (ph.id + '.jpg'), ph.image, ph.link);
     });
     (body['delete'] || []).forEach(function (d) {
       var sh = SpreadsheetApp.getActive().getSheetByName(d.tab);
@@ -272,11 +276,27 @@ function shippingMail(p) {
   return json({ ok: true, mail: out });
 }
 
-function savePhoto(sub, name, base64) {
+/** Saves a job photo in Sippel Job Photos › each folder of path (address, then job); or moves one already in Drive (link). */
+function savePhoto(path, name, base64, link) {
   var it = DriveApp.getFoldersByName('Sippel Job Photos');
-  var top = it.hasNext() ? it.next() : DriveApp.createFolder('Sippel Job Photos');
-  var s = top.getFoldersByName(sub);
-  var folder = s.hasNext() ? s.next() : top.createFolder(sub);
+  var folder = it.hasNext() ? it.next() : DriveApp.createFolder('Sippel Job Photos');
+  [].concat(path).forEach(function (sub) {
+    sub = String(sub || 'Other');
+    var s = folder.getFoldersByName(sub);
+    folder = s.hasNext() ? s.next() : folder.createFolder(sub);
+  });
+  if (link && !base64) {
+    var id = String(link).match(/[-\w]{25,}/);
+    var f = DriveApp.getFileById(id[0]);
+    var from = f.getParents();
+    f.moveTo(folder);
+    // The old job folder goes if that was its last photo.
+    while (from.hasNext()) {
+      var old = from.next();
+      if (old.getId() !== folder.getId() && !old.getFiles().hasNext() && !old.getFolders().hasNext()) old.setTrashed(true);
+    }
+    return f.getUrl();
+  }
   return folder.createFile(Utilities.newBlob(Utilities.base64Decode(base64), 'image/jpeg', name)).getUrl();
 }
 

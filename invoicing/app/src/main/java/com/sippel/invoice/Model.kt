@@ -14,6 +14,17 @@ data class Item(val description: String = "", val amount: String = "") {
     fun isBlank() = description.isBlank() && amount.isBlank()
 }
 
+/**
+ * True when nothing was added to a new job since it was made from [start] (what the app filled in,
+ * e.g. the caller's number): no typing, PDF, visit, parts or photos. Backing out of it throws it away.
+ */
+fun Job.untouched(start: Invoice, photos: Int = 0): Boolean {
+    fun Invoice.typed() = copy(items = items.filterNot { it.isBlank() }, name = name.trim(), phone = phone.trim(),
+        street = street.trim(), city = city.trim(), state = state.trim(), zip = zip.trim(), notes = notes.trim(),
+        total = total.trim(), expenses = expenses.trim(), mileage = mileage.trim())
+    return pdfAt == 0L && visitAt == 0L && orders.isEmpty() && photos == 0 && invoice.typed() == start.typed()
+}
+
 /** What goes on the invoice or quote. */
 data class Invoice(
     val kind: String = KINDS[1],
@@ -275,8 +286,11 @@ data class LogEntry(
 class LogField(val key: String, val label: String, val number: Boolean = false, val money: Boolean = false)
 
 /** The two logs, and the Google Sheet tab each goes to. */
+/** Gas and receipts share one sheet tab, with a Category column. */
+const val SPEND_TAB = "Gas & Receipts"
+
 enum class LogKind(val title: String, val tab: String, val fields: List<LogField>) {
-    GAS("Gas", "Gas", listOf(
+    GAS("Gas", SPEND_TAB, listOf(
         LogField("total", "Total $", number = true, money = true),
         LogField("gallons", "Gallons", number = true),
         LogField("price", "Price per gallon $", number = true, money = true),
@@ -300,7 +314,7 @@ enum class LogKind(val title: String, val tab: String, val fields: List<LogField
         LogField("notes", "Notes"),
     )),
     /** A scanned receipt: Claude fills these in from the photo; the photo goes to Google Drive. */
-    RECEIPT("Receipt", "Receipts", listOf(
+    RECEIPT("Receipt", SPEND_TAB, listOf(
         LogField("store", "Store"),
         LogField("total", "Total $", number = true, money = true),
         LogField("job", "For job"),

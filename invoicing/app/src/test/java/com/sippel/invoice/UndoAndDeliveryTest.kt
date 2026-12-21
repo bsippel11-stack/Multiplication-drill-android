@@ -33,7 +33,7 @@ class UndoAndDeliveryTest {
 
         // After the hour only the gas row is deleted from the sheet (Bob was never uploaded).
         val due = s.deleted(now = 61 * 60_000L)
-        assertEquals(listOf("Gas" to gas.id), due)
+        assertEquals(listOf(SPEND_TAB to gas.id), due)
         s.clearDeleted(due)
         assertTrue(s.deleted(now = 61 * 60_000L).isEmpty())
         // Brought back after its row was taken out: it goes up again.
