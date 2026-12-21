@@ -4,15 +4,93 @@
  * Paste this into the sheet's Extensions › Apps Script, then Deploy › New deployment ›
  * Web app, Execute as: Me, Who has access: Anyone. Put the Web app URL in the app's Settings.
  *
+ * Updates come from the app from now on (Settings › Update the sheet script): the app sends the
+ * new script, it's kept in this script's properties and run instead of the code below, so there's
+ * no pasting or deploying again. Only the phone that first talked to this sheet can send one
+ * (its key is kept in Project Settings › Script properties: appKey).
+ *
  * The app sends rows as { tab, id, values: { column: value } }. Tabs and columns are made as
  * needed; a row with the same ID is updated instead of added twice. Invoice PDFs are saved to
  * a Drive folder named "Sippel Invoices" and linked in the PDF column.
  */
 
+var SCRIPT_VERSION = 2;
+
 function doGet(e) {
+  loadUpdate_();
+  return appGet(e);
+}
+
+function doPost(e) {
+  var body = {};
+  try { body = JSON.parse(e.postData.contents); } catch (err) {}
+  // Updating never runs the stored code first, so a broken update can always be replaced.
+  if (body.action === 'update') return update_(body);
+  loadUpdate_();
+  return appPost(e);
+}
+
+function appGet(e) {
   if (e && e.parameter && e.parameter.action === 'customers') return oldCustomers(e.parameter.source);
   if (e && e.parameter && e.parameter.action === 'mail') return shippingMail(e.parameter);
-  return json({ ok: true, sheet: SpreadsheetApp.getActive().getName() });
+  var p = PropertiesService.getScriptProperties();
+  return json({ ok: true, sheet: SpreadsheetApp.getActive().getName(), version: SCRIPT_VERSION, updatable: true,
+    codeError: p.getProperty('codeError') || '' });
+}
+
+// ---- Updates from the app ----
+
+/** The phone's key: the first one seen is kept (appKey, or mailKey from before). */
+function keyOk_(key) {
+  if (!key || String(key).length < 16) return false;
+  var p = PropertiesService.getScriptProperties();
+  var saved = p.getProperty('appKey') || p.getProperty('mailKey');
+  if (!saved) { p.setProperty('appKey', key); return true; }
+  return saved === key;
+}
+
+/** Keeps the script the app sent (in pieces: a property holds at most 9 KB). */
+function update_(b) {
+  if (!keyOk_(b.key)) return json({ ok: false, error: 'Wrong key: this sheet takes updates from another phone. Delete appKey in the script\'s Project Settings › Script properties to reset.' });
+  var code = String(b.code || '');
+  var version = parseInt(b.version, 10) || 0;
+  if (!code || !version) return json({ ok: false, error: 'No script in the update' });
+  try { new Function(code); } catch (err) { return json({ ok: false, error: 'The new script has a mistake: ' + err }); }
+  var p = PropertiesService.getScriptProperties();
+  var old = parseInt(p.getProperty('codeParts') || '0', 10);
+  for (var i = 0; i < old; i++) p.deleteProperty('code.' + i);
+  var parts = [];
+  for (var j = 0; j < code.length; j += 8000) parts.push(code.substring(j, j + 8000));
+  parts.forEach(function (c, k) { p.setProperty('code.' + k, c); });
+  p.setProperty('codeParts', String(parts.length));
+  p.setProperty('codeVersion', String(version));
+  p.deleteProperty('codeError');
+  return json({ ok: true, version: version });
+}
+
+/** Runs the script the app sent, if it's newer than the code here. */
+function loadUpdate_() {
+  if (globalThis.__appLoaded) return;
+  globalThis.__appLoaded = true;
+  var p = PropertiesService.getScriptProperties();
+  var v = parseInt(p.getProperty('codeVersion') || '0', 10);
+  if (v <= SCRIPT_VERSION) return;
+  var n = parseInt(p.getProperty('codeParts') || '0', 10);
+  var code = '';
+  for (var i = 0; i < n; i++) code += p.getProperty('code.' + i) || '';
+  try {
+    (0, eval)(code);
+  } catch (err) {
+    p.setProperty('codeError', String(err));
+  }
+}
+
+/**
+ * Everything an update may use, named here so Google asks for these permissions once, now
+ * (an update can't ask for new ones). Never called.
+ */
+function permissionsForUpdates_() {
+  return [SpreadsheetApp, DriveApp, GmailApp, UrlFetchApp, PropertiesService, LockService, CacheService, Utilities];
 }
 
 /**
@@ -51,7 +129,7 @@ function oldCustomers(source) {
   return json({ ok: true, rows: rows, tabs: tabs });
 }
 
-function doPost(e) {
+function appPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -171,11 +249,7 @@ function saveFile(folderName, name, base64, type) {
  * the key first (the app sends its own random key; the first one seen is kept).
  */
 function shippingMail(p) {
-  var props = PropertiesService.getScriptProperties();
-  var saved = props.getProperty('mailKey');
-  if (!p.key || p.key.length < 16) return json({ ok: false, error: 'No key' });
-  if (!saved) props.setProperty('mailKey', p.key);
-  else if (saved !== p.key) return json({ ok: false, error: 'This sheet already reads mail for another phone. Clear mailKey in the script\'s Project Settings to reset.' });
+  if (!keyOk_(p.key)) return json({ ok: false, error: 'This sheet already reads mail for another phone. Delete appKey (or mailKey) in the script\'s Project Settings › Script properties to reset.' });
   var days = Math.min(Math.max(parseInt(p.days, 10) || 14, 1), 30);
   var q = 'newer_than:' + days + 'd -in:chats -in:spam -in:trash ' +
     '{subject:shipped subject:shipping subject:delivered subject:delivery subject:"out for delivery" ' +

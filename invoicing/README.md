@@ -137,3 +137,14 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 
 ## v2.37: priced parts go in the expenses, with tax
 - Adding a priced product to a quote (from a job, or with Quote now / Add anything else) also adds what the parts cost **with tax, to the cent**, to the job's **Expenses**. Before, it was rounded up to whole dollars, and from a job only the quote line was added. The price screen says "Parts $X with tax go in the job's expenses." "Only add the parts cost to expenses" is still there for parts that aren't on the quote (`Invoice.addExpense`).
+
+## v2.38 — The phone updates the sheet script
+
+- Settings › Google Sheet shows the sheet script's version and has **⬆ Update the sheet script from the phone**.
+  After an app update, a newer script is also sent by itself with the next upload.
+- How: the script (version 2 on) keeps code the app sends in its Script properties and runs it in place of its own,
+  so no more pasting or "Deploy › New version". Only the phone whose key the sheet saw first can send one
+  (same key as the email reader; reset by deleting `appKey` in Project Settings › Script properties).
+  A script with a mistake is refused before it's kept; if a kept one fails to start, Settings says so.
+- The script names every Google service an update could need, so Google asks for those permissions once, at the
+  last manual deploy. One last manual update is needed for sheets running a script from before v2.38.

@@ -83,8 +83,8 @@ object Deliveries {
         prefs(c).edit().putString("seen", all.joinToString(",")).apply()
     }
 
-    /** The phone's own key for the sheet script's mail reader (the first one the script sees is kept). */
-    private fun key(c: Context): String = prefs(c).getString("key", null)
+    /** The phone's own key for the sheet script (mail reading and script updates; the first one it sees is kept). */
+    fun key(c: Context): String = prefs(c).getString("key", null)
         ?: UUID.randomUUID().toString().replace("-", "").also { prefs(c).edit().putString("key", it).apply() }
 
     var Context.lastCheck: String

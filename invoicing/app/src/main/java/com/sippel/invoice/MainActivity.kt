@@ -2184,6 +2184,31 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
         col.addView(status)
+        val scriptState = label("", 14f)
+        col.addView(scriptState, lp(top = 6))
+        val bundledVersion = runCatching { SheetScript.versionOf(SheetScript.bundled(this)) }.getOrDefault(0)
+        if (settings.sheetUrl.isNotBlank()) {
+            scriptState.text = "Checking the sheet script…"
+            io.execute {
+                val t = runCatching { SheetScript.status(settings.sheetUrl).text(bundledVersion) }.getOrElse { "Sheet script: couldn't check (${it.message})" }
+                main.post { scriptState.text = t }
+            }
+        }
+        col.addView(button("⬆ Update the sheet script from the phone", filled = false) {
+            if (settings.sheetUrl.isBlank()) { toast("Paste the sheet link first"); return@button }
+            Problems.step("Settings: update the sheet script")
+            scriptState.text = "Sending the new script…"
+            io.execute {
+                val r = runCatching { SheetScript.update(this) }
+                main.post {
+                    r.onSuccess { scriptState.text = "✓ Sheet script updated to version ${it.version}." }
+                    r.onFailure {
+                        scriptState.text = "✗ ${it.message}"
+                        Problems.show(this, "Couldn't update the sheet script", "Settings › Update the sheet script", it)
+                    }
+                }
+            }
+        }, lp(top = 6))
         col.addView(label(SETUP_STEPS, 14f), lp(top = 6))
         col.addView(button("Copy the sheet script", filled = false) {
             val script = assets.open("sheet-script.gs").bufferedReader().readText()
@@ -2622,7 +2647,9 @@ class MainActivity : Activity() {
             "then allow access (Advanced › Go to project).\n" +
             "4. Copy the Web app link, get it to this phone (text or email it to yourself), tap Paste link, then Test it.\n" +
             "The tabs (Invoices, Trips, Gas, Car repairs, Expenses, Receipts) are made by themselves.\n" +
-            "Updating the script later (e.g. for receipt photos in Google Drive): paste the new script and Save, then " +
-            "Deploy › Manage deployments › ✏ › Version: New version › Deploy. The link stays the same."
+            "Updates after that come from the phone (⬆ Update the sheet script, or by themselves after an app update).\n" +
+            "If the sheet has a script from before v2.38, update it on a computer one last time: paste the new script and Save, " +
+            "then Deploy › Manage deployments › ✏ › Version: New version › Deploy, and allow access again (it asks for Gmail and " +
+            "Drive). The link stays the same."
     }
 }

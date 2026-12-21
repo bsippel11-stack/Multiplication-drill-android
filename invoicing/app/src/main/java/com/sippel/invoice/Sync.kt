@@ -64,6 +64,8 @@ object Sync {
         // Past a week in Recently deleted: their PDF and receipt photo go too.
         store.emptyTrash().forEach { pdfFile(c, it.id).delete(); Receipts.file(c, it.id).delete(); JobPhotos.deleteJob(c, it.id) }
         if (settings.sheetUrl.isBlank()) return Result(0, NOT_SET_UP)
+        // A newer script came with this app: send it to the sheet first (once).
+        SheetScript.autoUpdate(c)
         val pending = store.pending()
         val deletes = store.deleted()
         if (pending.isEmpty() && deletes.isEmpty() && JobPhotos.pending(c, store).isEmpty()) return Result(0)
