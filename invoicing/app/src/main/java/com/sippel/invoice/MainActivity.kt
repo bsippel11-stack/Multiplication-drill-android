@@ -293,10 +293,9 @@ class MainActivity : Activity() {
             }
         }
         row("+ Inv / Quo" to { newJob() }, "🚗 Start a trip" to { startErrand() })
-        row("📷 Scan receipt" to { scanReceipt() },
-            "⛽ Log gas" to { show({ logScreen(LogKind.GAS, null) }) })
-        row("💲 Parts & prices" to { show({ partsScreen(null) }) },
-            "🧾 Expenses" to { show({ historyScreen() }) })
+        // Gas is a scanned receipt now (Claude files it under Gas); typing one in is under Expenses › ⛽ Gas.
+        row("📷 Scan receipt" to { scanReceipt() }, "🧾 Expenses" to { show({ historyScreen() }) })
+        row("💲 Parts & prices" to { show({ partsScreen(null) }) })
         row("🔎 Find a customer or job" to { show({ customersScreen() }) })
 
         val today = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis

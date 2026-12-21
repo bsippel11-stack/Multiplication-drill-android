@@ -188,3 +188,8 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 
 - The permission function is now `allowAccess` (Apps Script hides names ending in `_` from the Run list). It touches
   the sheet, Drive and Gmail so one Run asks for all of them. Sheet script v5.
+
+## v2.43 — Log gas off the home screen
+
+- Home: Scan receipt · Expenses, then Parts & prices. Gas is scanned as a receipt (category Gas); typing one in by
+  hand is still under Expenses › ⛽ Gas.
