@@ -48,7 +48,7 @@ object Sync {
             val r = run(applicationContext)
             return when {
                 r.error == null -> androidx.work.ListenableWorker.Result.success()
-                r.error == NOT_SET_UP -> androidx.work.ListenableWorker.Result.success()
+                r.error == NOT_SET_UP || r.error == OLD_SCRIPT -> androidx.work.ListenableWorker.Result.success()
                 runAttemptCount < 8 -> androidx.work.ListenableWorker.Result.retry()
                 else -> androidx.work.ListenableWorker.Result.failure()
             }
@@ -56,16 +56,17 @@ object Sync {
     }
 
     const val NOT_SET_UP = "The Google Sheet isn't set up yet (Settings)."
+    const val OLD_SCRIPT = "Update the sheet script (Settings) so job photos go to Google Drive."
 
     @Synchronized fun run(c: Context): Result {
         val settings = Settings(c)
         val store = Store.get(c)
         // Past a week in Recently deleted: their PDF and receipt photo go too.
-        store.emptyTrash().forEach { pdfFile(c, it.id).delete(); Receipts.file(c, it.id).delete() }
+        store.emptyTrash().forEach { pdfFile(c, it.id).delete(); Receipts.file(c, it.id).delete(); JobPhotos.deleteJob(c, it.id) }
         if (settings.sheetUrl.isBlank()) return Result(0, NOT_SET_UP)
         val pending = store.pending()
         val deletes = store.deleted()
-        if (pending.isEmpty() && deletes.isEmpty()) return Result(0)
+        if (pending.isEmpty() && deletes.isEmpty() && JobPhotos.pending(c, store).isEmpty()) return Result(0)
         // A few at a time, so a slow connection still gets somewhere.
         var sent = 0
         for (batch in pending.chunked(10).ifEmpty { listOf(emptyList()) }) {
@@ -81,6 +82,20 @@ object Sync {
             store.markUploaded(batch.associate { it.id to it.updated }, links.keys().asSequence().associateWith { links.getString(it) })
             if (sent == 0) store.clearDeleted(deletes)
             sent += batch.size
+        }
+        // Job photos, one at a time (they're big).
+        for (p in JobPhotos.pending(c, store)) {
+            val job = store.job(p.jobId) ?: continue
+            val reply = try {
+                Net.post(settings.sheetUrl, JobPhotos.body(c, p, job).toString().toByteArray(), "application/json", 90_000)
+            } catch (e: IOException) { return Result(sent, e.message) }
+            val answer = parse(reply) ?: return Result(sent, explain(reply))
+            if (!answer.optBoolean("ok")) return Result(sent, "The sheet said: " + answer.optString("error", "error"))
+            val link = answer.optJSONObject("links")?.optString(p.id).orEmpty()
+            // An older script ignores photos: don't send them again and again.
+            if (link.isEmpty()) return Result(sent, OLD_SCRIPT)
+            JobPhotos.update(c, p.id) { it.copy(link = link) }
+            sent++
         }
         settings.lastSync = "${dateOf(System.currentTimeMillis())} ${timeOf(System.currentTimeMillis())}"
         return Result(sent)

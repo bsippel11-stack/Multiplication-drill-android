@@ -55,6 +55,10 @@ function doPost(e) {
       }
       upsert(tab(r.tab), r.id, values);
     });
+    // Job photos: Google Drive › Sippel Job Photos › "#number name".
+    (body.photos || []).forEach(function (ph) {
+      links[ph.id] = savePhoto(ph.folder || 'Other', ph.name || (ph.id + '.jpg'), ph.image);
+    });
     (body['delete'] || []).forEach(function (d) {
       var sh = SpreadsheetApp.getActive().getSheetByName(d.tab);
       if (!sh) return;
@@ -173,6 +177,14 @@ function shippingMail(p) {
     });
   });
   return json({ ok: true, mail: out });
+}
+
+function savePhoto(sub, name, base64) {
+  var it = DriveApp.getFoldersByName('Sippel Job Photos');
+  var top = it.hasNext() ? it.next() : DriveApp.createFolder('Sippel Job Photos');
+  var s = top.getFoldersByName(sub);
+  var folder = s.hasNext() ? s.next() : top.createFolder(sub);
+  return folder.createFile(Utilities.newBlob(Utilities.base64Decode(base64), 'image/jpeg', name)).getUrl();
 }
 
 function json(o) {

@@ -115,3 +115,15 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 ## v2.34: visit picker with dropdowns, everything on your calendar
 - Day and time are dropdowns. The day dropdown shows "· N on calendar" or "· free", and 📅 Other day… is at the end. The time dropdown has half hours from 7:00 AM to 6:00 PM, marks busy ones ("· busy: dentist"), and 🕒 Other time… is at the end. Under them it says whether the chosen time overlaps something. Then tap **Use this time**.
 - **Coming up on your calendar** lists everything on the phone's calendars for the coming weeks, personal events included (shown with their calendar's name), plus Upcoming jobs. Tap a day to pick it.
+
+## v2.35: job photos, find a customer
+- **📷 Photos** on every job: **Take photo** (the full-size original stays in Pictures › Sippel Jobs) or **From gallery** (several at once). Tap a photo to see it big, add a note ("before", "old tank tag"), share it or delete it. Photos go to Google Drive › **Sippel Job Photos** › "#number name" with the sheet sync (`JobPhotos.kt`). This needs the updated sheet script.
+- **🔎 Find a customer or job** (home): search by name, any phone number (last 4 is enough), street, job number, the work ("sump") or notes. Jobs are one customer when they share a name, a phone number **or the same house** (431 Mahogany Drive = 431 mahogany dr.). Old-tracker customers are included (`Customers.kt`).
+- A customer's page:
+  - Call, Text and Go buttons
+  - New quote or New invoice for them
+  - Billed, paid and owed totals
+  - The next visit
+  - Every job (tap to open)
+  - All their photos and receipts
+  - Other names used at the same house or phone

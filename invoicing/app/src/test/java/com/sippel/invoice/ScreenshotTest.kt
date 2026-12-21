@@ -46,6 +46,8 @@ class ScreenshotTest {
         shoot(a, "home")
         call("jobScreen", job.id); shoot(a, "job")
         call("trashScreen"); shoot(a, "trash")
+        call("customersScreen"); shoot(a, "customers")
+        call("customerScreen", job.id); shoot(a, "customer")
         // The visit picker, with Mary's visit already booked tomorrow at 10.
         val tomorrow10 = java.time.LocalDate.now().plusDays(1).atTime(10, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         store.put(store.jobs().first { it.invoice.name == "Mary Jones" }.copy(visitAt = tomorrow10))

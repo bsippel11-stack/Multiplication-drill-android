@@ -277,6 +277,7 @@ class MainActivity : Activity() {
             "⛽ Log gas" to { show({ logScreen(LogKind.GAS, null) }) })
         row("💲 Parts & prices" to { show({ partsScreen(null) }) },
             "🧾 Expenses" to { show({ historyScreen() }) })
+        row("🔎 Find a customer or job" to { show({ customersScreen() }) })
 
         val today = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis
         // Visits from today on, and every quote (work not done yet), scheduled or not.
@@ -384,6 +385,7 @@ class MainActivity : Activity() {
         col.addView(button("🕒 Text the customer a few times to pick", filled = false) { offerTimes(id) },
             LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(6) })
         partsOnOrder(id, job)
+        jobPhotos(id)
 
         header("Customer")
         val name = field("Name", InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_PERSON_NAME, inv.name)
@@ -1525,6 +1527,270 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---- Job photos ----
+
+    /** "📷 Photos" on the job screen: a strip of thumbnails, then Take photo / From gallery. */
+    private fun jobPhotos(id: String) {
+        val photos = JobPhotos.forJob(this, id)
+        header("📷 Photos" + if (photos.isEmpty()) "" else " (${photos.size})")
+        if (photos.isNotEmpty()) photoStrip(photos)
+        val r = hrow()
+        r.addView(button("📷 Take photo", filled = false) { takeJobPhoto(id) }, LinearLayout.LayoutParams(0, dp(50), 1f))
+        r.addView(button("🖼 From gallery", filled = false) { pickJobPhotos(id) },
+            LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginStart = dp(6) })
+    }
+
+    /** Thumbnails in a row that scrolls sideways; tap one to see it big. */
+    private fun photoStrip(photos: List<JobPhotos.Photo>, labelFor: ((JobPhotos.Photo) -> String)? = null) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        col.addView(android.widget.HorizontalScrollView(this).apply { addView(row) }, lp(top = 4))
+        for (p in photos) {
+            val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val img = android.widget.ImageView(this).apply {
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(soft) }
+                clipToOutline = true
+                setOnClickListener { viewPhoto(p) }
+            }
+            cell.addView(img, LinearLayout.LayoutParams(dp(110), dp(110)))
+            val caption = labelFor?.invoke(p) ?: p.note
+            if (caption.isNotBlank()) cell.addView(label(caption, 11f).apply { maxLines = 2; maxWidth = dp(110) })
+            row.addView(cell, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+            io.execute { val b = JobPhotos.thumbnail(this, p.id, 220); main.post { b?.let(img::setImageBitmap) } }
+        }
+    }
+
+    private fun viewPhoto(p: JobPhotos.Photo) {
+        Problems.step("view job photo")
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), 0) }
+        val img = android.widget.ImageView(this).apply { adjustViewBounds = true }
+        box.addView(img, LinearLayout.LayoutParams(-1, -2))
+        io.execute { val b = JobPhotos.thumbnail(this, p.id, 1600); main.post { b?.let(img::setImageBitmap) } }
+        val job = store.job(p.jobId)
+        box.addView(label(listOfNotNull(
+            "${dateOf(p.at)} ${timeOf(p.at)}",
+            job?.let { "${it.invoice.kind} #${it.shownNumber()} ${it.invoice.name}".trim() },
+            if (p.link.isNotEmpty()) "✓ In Google Drive" else "Goes to Google Drive when there's internet",
+        ).joinToString(" · "), 12f))
+        if (p.note.isNotBlank()) box.addView(label(p.note, 15f))
+        AlertDialog.Builder(this).setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Note / delete") { _, _ ->
+                val e = EditText(this).apply { setText(p.note); hint = "e.g. Before · old tank tag" }
+                AlertDialog.Builder(this).setTitle("Photo").setView(e)
+                    .setPositiveButton("Save note") { _, _ -> JobPhotos.update(this, p.id) { it.copy(note = e.text.toString().trim()) }; refreshKeepingForm() }
+                    .setNeutralButton("Delete photo") { _, _ ->
+                        confirm("Delete this photo from the app? (A copy already in Google Drive stays there.)", "Delete") {
+                            JobPhotos.delete(this, p.id); refreshKeepingForm()
+                        }
+                    }
+                    .setNegativeButton("Cancel", null).show()
+            }
+            .setNegativeButton("Share") { _, _ -> sharePhoto(p) }
+            .show()
+    }
+
+    private fun refreshKeepingForm() { leaving?.invoke(); leaving = null; current() }
+
+    private fun sharePhoto(p: JobPhotos.Photo) {
+        val uri = try {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "Job photo ${dateOf(p.at)} ${p.id.take(5)}.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Sippel Jobs/Shared")
+            }
+            contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!.also { u ->
+                contentResolver.openOutputStream(u)!!.use { it.write(JobPhotos.file(this, p.id).readBytes()) }
+            }
+        } catch (e: Exception) { Problems.show(this, "Couldn't share the photo", "Job photo › share", e); return }
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share the photo"))
+    }
+
+    private fun takeJobPhoto(id: String) {
+        leaving?.invoke()
+        Problems.step("job photo: camera")
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "Job ${store.job(id)?.shownNumber().orEmpty()} ${System.currentTimeMillis() % 100000}.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Sippel Jobs")
+        }
+        val uri = try {
+            contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("The phone wouldn't make a place for the photo.")
+        } catch (e: Exception) { Problems.show(this, "Couldn't start the camera", "Job photo › make the photo file", e); return }
+        // Kept in case Android closes the app while the camera is open.
+        getSharedPreferences("jobphoto", MODE_PRIVATE).edit().putString("pending", uri.toString()).putString("job", id).apply()
+        val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            @Suppress("DEPRECATION") startActivityForResult(i, REQ_JOB_CAMERA)
+        } catch (e: ActivityNotFoundException) {
+            runCatching { contentResolver.delete(uri, null, null) }
+            Problems.show(this, "No camera app", "Job photo › open the camera", e)
+        }
+    }
+
+    private fun pickJobPhotos(id: String) {
+        leaving?.invoke()
+        Problems.step("job photo: gallery")
+        getSharedPreferences("jobphoto", MODE_PRIVATE).edit().putString("job", id).apply()
+        val i = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        try { @Suppress("DEPRECATION") startActivityForResult(Intent.createChooser(i, "Photos for this job"), REQ_JOB_PICK) }
+        catch (e: ActivityNotFoundException) { Problems.show(this, "No gallery app", "Job photo › open the gallery", e) }
+    }
+
+    /** The camera or the gallery answered: shrink and keep each photo, then upload. */
+    private fun onJobPhotos(requestCode: Int, ok: Boolean, data: Intent?) {
+        val prefs = getSharedPreferences("jobphoto", MODE_PRIVATE)
+        val id = prefs.getString("job", null) ?: return
+        val uris = if (requestCode == REQ_JOB_CAMERA) {
+            val u = prefs.getString("pending", null)?.let(Uri::parse) ?: return
+            prefs.edit().remove("pending").apply()
+            if (!ok) { runCatching { contentResolver.delete(u, null, null) }; return }
+            listOf(u)
+        } else {
+            if (!ok || data == null) return
+            data.clipData?.let { c -> (0 until c.itemCount).map { c.getItemAt(it).uri } } ?: listOfNotNull(data.data)
+        }
+        if (uris.isEmpty()) return
+        toast(if (uris.size == 1) "Saving the photo…" else "Saving ${uris.size} photos…")
+        io.execute {
+            val failed = uris.mapNotNull { u -> runCatching { JobPhotos.add(this, id, u) }.exceptionOrNull() }
+            main.post {
+                failed.firstOrNull()?.let { Problems.show(this, "Couldn't save ${failed.size} photo(s)", "Job photo › shrink and keep", it) }
+                Sync.schedule(this)
+                if (leaving != null || store.job(id) != null) refreshKeepingForm()
+            }
+        }
+    }
+
+    // ---- Customers: search, then everything about one ----
+
+    private fun customersScreen() {
+        page("Customers & jobs")
+        val search = EditText(this).apply {
+            hint = "Name, phone, street, job # or work"; textSize = 17f; isSingleLine = true
+            setText(getSharedPreferences("search", MODE_PRIVATE).getString("customers", ""))
+        }
+        col.addView(search, lp(top = 4))
+        val count = label("", 13f).apply { alpha = 0.7f }
+        col.addView(count)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(list)
+        val all = Customers.profiles(store.jobs(), store.customers())
+        fun draw() {
+            val q = search.text.toString()
+            getSharedPreferences("search", MODE_PRIVATE).edit().putString("customers", q).apply()
+            val found = Customers.search(all, q)
+            count.text = if (q.isBlank()) "${all.size} customers · newest first" else "${found.size} match"
+            list.removeAllViews()
+            for (p in found.take(60)) {
+                val c = card()
+                c.addView(label(p.name.ifBlank { p.phone }, 17f, bold = true))
+                val sub = listOf(p.phone, p.address()).filter { it.isNotBlank() }.joinToString(" · ")
+                if (sub.isNotBlank()) c.addView(label(sub, 14f))
+                val facts = buildList {
+                    if (p.jobs.isNotEmpty()) add("${p.jobs.size} job${if (p.jobs.size == 1) "" else "s"}, last ${dateOf(p.lastSeen)}")
+                    else add("from your old tracker")
+                    if (p.owed.signum() > 0) add("${Invoice.dollars(p.owed)} owed")
+                    if (p.openQuotes.isNotEmpty()) add("${p.openQuotes.size} quote${if (p.openQuotes.size == 1) "" else "s"}")
+                }
+                c.addView(label(facts.joinToString(" · "), 13f).apply { if (p.owed.signum() > 0) setTextColor(0xFFB00020.toInt()) })
+                c.setOnClickListener { show({ customerScreen(p.key) }) }
+                list.addView(c, lp(top = 6))
+            }
+            if (found.isEmpty()) list.addView(label("No one matches. Try part of a name, the last 4 of a phone, or a street.", 14f), lp(top = 8))
+        }
+        search.addTextChangedListener(watcher { draw() })
+        draw()
+    }
+
+    private fun customerScreen(key: String) {
+        val p = Customers.find(Customers.profiles(store.jobs(), store.customers()), key) ?: run { goBack(); return }
+        page(p.name.ifBlank { p.phone })
+        Problems.step("customer: ${p.jobs.size} jobs")
+
+        val info = card()
+        col.addView(info, lp(top = 4))
+        p.names.filter { Customers.nameKey(it) != Customers.nameKey(p.name) }.takeIf { it.isNotEmpty() }?.let {
+            info.addView(label("Also: " + it.joinToString(", "), 14f))
+        }
+        if (p.phone.isNotBlank()) info.addView(label("📞 ${p.phone}", 17f))
+        if (p.address().isNotBlank()) info.addView(label("📍 ${p.address()}", 16f))
+        val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        info.addView(r1, lp(top = 6))
+        fun b(row: LinearLayout, t: String, f: () -> Unit) = row.addView(button(t, filled = false, onClick = f),
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
+        if (p.phone.isNotBlank()) {
+            b(r1, "📞 Call") { runCatching { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(p.phone)))) } }
+            b(r1, "💬 Text") { runCatching { startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(p.phone)))) } }
+        }
+        if (p.street.isNotBlank()) b(r1, "🚗 Go") { CaptureActivity.navigate(this, p.address()) }
+
+        val r2 = hrow()
+        r2.addView(button("📋 New quote", filled = true) { newJobFor(p, Invoice.KINDS[0]) }, LinearLayout.LayoutParams(0, dp(52), 1f))
+        r2.addView(button("🧾 New invoice", filled = false) { newJobFor(p, Invoice.KINDS[1]) },
+            LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
+
+        if (p.jobs.isNotEmpty()) {
+            header("Money")
+            col.addView(label(listOf("Billed ${Invoice.dollars(p.billed)}", "Paid ${Invoice.dollars(p.paid)}",
+                "Owed ${Invoice.dollars(p.owed)}").joinToString("  ·  "), 15f, bold = p.owed.signum() > 0)
+                .apply { if (p.owed.signum() > 0) setTextColor(0xFFB00020.toInt()) })
+        }
+        val now = System.currentTimeMillis()
+        p.jobs.filter { it.visitAt > now }.minByOrNull { it.visitAt }?.let { j ->
+            col.addView(label("📅 Next visit: " + SimpleDateFormat("EEE MMM d, h:mm a", Locale.US).format(Date(j.visitAt)) +
+                " (#${j.shownNumber()})", 15f, bold = true).apply { setTextColor(brand) }, lp(top = 8))
+        }
+
+        header("Jobs (${p.jobs.size})")
+        if (p.jobs.isEmpty()) col.addView(label("None in the app yet" + if (p.old != null) " (they're from your old tracker)." else ".", 14f))
+        val shownPhotos = JobPhotos.forJobs(this, p.jobs.map { it.id }.toSet())
+        for (j in p.jobs) {
+            val inv = j.invoice
+            val c = card()
+            c.addView(label("${inv.kind} #${j.shownNumber()}" + (if (inv.paid && inv.kind != Invoice.KINDS[0]) "  ✓ paid" else ""), 16f, bold = true))
+            val whenText = listOfNotNull(
+                dateOf(j.created),
+                j.visitAt.takeIf { it > 0 }?.let { "visit ${dateOf(it)}" },
+                inv.totalValue().takeIf { it.signum() > 0 }?.let { Invoice.dollars(it) },
+                if (j.pdfAt > 0 && !inv.paid && inv.kind != Invoice.KINDS[0]) "not paid" else null,
+                shownPhotos.count { it.jobId == j.id }.takeIf { it > 0 }?.let { "📷 $it" },
+            ).joinToString(" · ")
+            c.addView(label(whenText, 13f))
+            val work = inv.combinedLines().map { it.first }.filter { it.isNotBlank() }.joinToString(", ")
+            if (work.isNotBlank()) c.addView(label(work, 14f))
+            if (inv.street.isNotBlank() && !inv.street.trim().equals(p.street, true)) c.addView(label("📍 ${inv.fullAddress()}", 13f))
+            if (inv.notes.isNotBlank()) c.addView(label("📝 ${inv.notes.trim()}", 13f).apply { maxLines = 3 })
+            c.setOnClickListener { show({ jobScreen(j.id) }) }
+            col.addView(c, lp(top = 6))
+        }
+
+        if (shownPhotos.isNotEmpty()) {
+            header("📷 Photos (${shownPhotos.size})")
+            val numbers = p.jobs.associate { it.id to "#" + it.shownNumber() }
+            photoStrip(shownPhotos) { ph -> listOf(numbers[ph.jobId].orEmpty(), ph.note).filter { it.isNotBlank() }.joinToString(" ") }
+        }
+        val ids = p.jobs.map { it.id }.toSet()
+        val receipts = store.logs().filter { it.kind == LogKind.RECEIPT.name && it[Receipts.JOB_ID] in ids }
+        if (receipts.isNotEmpty()) {
+            header("🧾 Receipts (${receipts.size})")
+            for (e in receipts) {
+                col.addView(label("${e.date} · ${e["store"].ifBlank { "Receipt" }}" + (Invoice.money(e["total"])?.let { " · ${Invoice.dollars(it)}" } ?: "") +
+                    " · ${e["job"]}", 14f).apply { setPadding(dp(4), dp(8), dp(4), dp(8)); setOnClickListener { show({ logScreen(LogKind.RECEIPT, e.id) }) } })
+            }
+        }
+        if (p.old != null) col.addView(label("Also in your old tracker.", 12f).apply { alpha = 0.6f }, lp(top = 12))
+    }
+
+    private fun newJobFor(p: Customers.Profile, kind: String) {
+        val j = store.create(Job(invoice = p.invoice().copy(kind = kind)))
+        Problems.step("new ${kind.lowercase()} for a customer from search")
+        show({ jobScreen(j.id) })
+    }
+
     /** Runs once after a visit is picked (e.g. send the invite that was waiting for it). */
     private var afterVisit: (() -> Unit)? = null
 
@@ -2190,6 +2456,7 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_PRICE && resultCode == RESULT_OK && data != null) { onPriced(data); return }
         if (requestCode == REQ_CAMERA) { onReceiptPhoto(resultCode == RESULT_OK); return }
+        if (requestCode == REQ_JOB_CAMERA || requestCode == REQ_JOB_PICK) { onJobPhotos(requestCode, resultCode == RESULT_OK, data); return }
         val uri = data?.data ?: return
         if (requestCode == REQ_FILE && resultCode == RESULT_OK) onFilePicked?.invoke(uri)
     }
@@ -2349,6 +2616,8 @@ class MainActivity : Activity() {
         private const val REQ_FILE = 3
         private const val REQ_PRICE = 4
         private const val REQ_CAMERA = 5
+        private const val REQ_JOB_CAMERA = 6
+        private const val REQ_JOB_PICK = 7
 
         const val SETUP_STEPS = "One-time setup, easiest on a computer:\n" +
             "1. Go to sheets.new and name the sheet (e.g. Sippel Plumbing).\n" +
