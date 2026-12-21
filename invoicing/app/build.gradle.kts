@@ -11,8 +11,8 @@ android {
         applicationId = "com.sippel.invoice"
         minSdk = 29
         targetSdk = 35
-        versionCode = 43
-        versionName = "2.41"
+        versionCode = 44
+        versionName = "2.42"
     }
     signingConfigs {
         // The repo's shared key, so new builds install over old ones.

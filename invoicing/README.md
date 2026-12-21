@@ -181,5 +181,10 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
   now says what Google said, e.g. "You do not have permission to call GmailApp.search", with the fix.
 - Sheet script v4 (sent by the app automatically): errors come back to the app as data, and its status says whether
   Google lets it use Gmail and Drive. Settings › Google Sheet shows a ⚠ with the steps when it doesn't.
-- Fix for "not allowed yet": Apps Script editor › pick `permissionsForUpdates_` › Run › Review permissions › Allow.
+- Fix for "not allowed yet": Apps Script editor › pick `allowAccess` › Run › Review permissions › Allow.
   Deploying a new version doesn't always ask; running a function in the editor always does.
+
+## v2.42 — allowAccess shows in the script editor
+
+- The permission function is now `allowAccess` (Apps Script hides names ending in `_` from the Run list). It touches
+  the sheet, Drive and Gmail so one Run asks for all of them. Sheet script v5.

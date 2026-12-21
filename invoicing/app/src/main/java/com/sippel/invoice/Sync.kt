@@ -157,8 +157,9 @@ object Sync {
     fun needsAccess(s: String) = Regex("(?i)permission|authori[sz]").containsMatchIn(s)
 
     const val ACCESS_STEPS = "To allow it (once; on a computer, or in Chrome on the phone with ⋮ › Desktop site): open the sheet › " +
-        "Extensions › Apps Script. In the function list at the top pick permissionsForUpdates_, tap ▷ Run, then Review " +
-        "permissions › your account › Advanced › Go to project › Allow. Nothing needs deploying again."
+        "Extensions › Apps Script. In the function list at the top pick allowAccess, tap ▷ Run, then Review " +
+        "permissions › your account › Advanced › Go to project › Allow. Nothing needs deploying again. " +
+        "(No allowAccess in the list? Paste the newest script first: Settings › Copy the sheet script, then Save.)"
 
     /** What's sent: one entry per row, as column name → value. */
     fun payload(records: List<Record>, deletes: List<Pair<String, String>>, receipt: (String) -> File? = { null },

@@ -42,7 +42,7 @@ class SheetScriptTest {
         val r = Reply(200, "text/html", page.toByteArray())
         assertTrue(r.gist().startsWith("Error · Exception: You do not have permission to call GmailApp.search"))
         val msg = Sync.explainReply(r)
-        assertTrue("GmailApp.search" in msg && "permissionsForUpdates_" in msg)
+        assertTrue("GmailApp.search" in msg && "allowAccess" in msg)
         val other = Sync.explainReply(Reply(200, "text/html", "<html><body>Something odd</body></html>".toByteArray()))
         assertTrue("Something odd" in other)
     }

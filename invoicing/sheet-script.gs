@@ -14,7 +14,7 @@
  * a Drive folder named "Sippel Invoices" and linked in the PDF column.
  */
 
-var SCRIPT_VERSION = 4;
+var SCRIPT_VERSION = 5;
 
 function doGet(e) {
   loadUpdate_();
@@ -104,11 +104,20 @@ function loadUpdate_() {
 }
 
 /**
- * Everything an update may use, named here so Google asks for these permissions once, now
- * (an update can't ask for new ones). Never called.
+ * Run this once in the script editor (pick allowAccess at the top, then ▷ Run) so Google asks you to allow
+ * everything the app uses: the sheet, Drive (photos, PDFs), Gmail (delivery emails) and the rest. An update from
+ * the app can't ask for new permissions, so they're all named here. Safe to run any time.
  */
-function permissionsForUpdates_() {
-  return [SpreadsheetApp, DriveApp, GmailApp, UrlFetchApp, PropertiesService, LockService, CacheService, Utilities];
+function allowAccess() {
+  SpreadsheetApp.getActive().getName();
+  DriveApp.getRootFolder().getName();
+  GmailApp.getAliases();
+  UrlFetchApp.getRequest('https://www.google.com');
+  PropertiesService.getScriptProperties().getKeys();
+  LockService.getScriptLock();
+  CacheService.getScriptCache();
+  Logger.log('All set: the app can use the sheet, Drive and Gmail.');
+  return 'All set';
 }
 
 /**
