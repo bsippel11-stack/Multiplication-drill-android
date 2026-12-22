@@ -85,3 +85,4 @@ blocks, and turning the phone on each screen.
   - **Invites:** Settings › Make an invite saves the seedbox login in a file locked with a passphrase (AES-256-GCM,
     PBKDF2), never with the Claude key. A friend's app joins from a link to it (a Synology share link works) or the
     file, the passphrase and their name.
+- **2.1** (13): lock screen and notification controls are back 15 s · play/pause · ahead 15 s.

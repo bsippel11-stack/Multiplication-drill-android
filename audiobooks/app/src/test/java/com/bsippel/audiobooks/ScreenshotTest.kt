@@ -122,4 +122,15 @@ class ScreenshotTest {
         d.listView.performItemClick(d.listView.adapter.getView(i, null, d.listView), i, i.toLong())
         org.junit.Assert.assertEquals(60, Settings(app).checkMinutes)
     }
+
+    @Test fun lockScreenShowsTheFifteenSecondSkips() {
+        val all = androidx.media3.session.MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+        val c = lockScreenCommands(all)
+        org.junit.Assert.assertFalse(c.contains(androidx.media3.common.Player.COMMAND_SEEK_TO_PREVIOUS))
+        org.junit.Assert.assertFalse(c.contains(androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT))
+        org.junit.Assert.assertTrue(c.contains(androidx.media3.common.Player.COMMAND_SEEK_BACK))
+        org.junit.Assert.assertTrue(c.contains(androidx.media3.common.Player.COMMAND_PLAY_PAUSE))
+        org.junit.Assert.assertEquals(listOf(androidx.media3.session.CommandButton.SLOT_BACK, androidx.media3.session.CommandButton.SLOT_FORWARD),
+            LOCK_SCREEN_BUTTONS.map { it.slots.get(0) })
+    }
 }

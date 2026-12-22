@@ -28,6 +28,23 @@ import java.time.LocalTime
  * every few seconds and on pause, runs the sleep timer, and keeps the home-screen widget up to date.
  * The app's screens talk to it directly through [live].
  */
+/** The buttons beside play/pause on the lock screen and in the notification. */
+val LOCK_SCREEN_BUTTONS: List<androidx.media3.session.CommandButton> = listOf(
+    androidx.media3.session.CommandButton.Builder(androidx.media3.session.CommandButton.ICON_SKIP_BACK_15)
+        .setPlayerCommand(androidx.media3.common.Player.COMMAND_SEEK_BACK).setDisplayName("Back 15 seconds")
+        .setSlots(androidx.media3.session.CommandButton.SLOT_BACK).build(),
+    androidx.media3.session.CommandButton.Builder(androidx.media3.session.CommandButton.ICON_SKIP_FORWARD_15)
+        .setPlayerCommand(androidx.media3.common.Player.COMMAND_SEEK_FORWARD).setDisplayName("Ahead 15 seconds")
+        .setSlots(androidx.media3.session.CommandButton.SLOT_FORWARD).build(),
+)
+
+/** [all] without previous/next, so the lock screen puts the 15-second skips beside play/pause instead. */
+fun lockScreenCommands(all: androidx.media3.common.Player.Commands): androidx.media3.common.Player.Commands =
+    all.buildUpon().removeAll(
+        androidx.media3.common.Player.COMMAND_SEEK_TO_PREVIOUS, androidx.media3.common.Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+        androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT, androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+    ).build()
+
 class PlayerService : MediaSessionService() {
 
     lateinit var player: ExoPlayer
@@ -82,7 +99,17 @@ class PlayerService : MediaSessionService() {
         player.setPlaybackSpeed(Settings(this).speed)
         val open = PendingIntent.getActivity(this, 1, Intent(this, PlayerActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, player).setSessionActivity(open).build().also { addSession(it) }
+        session = MediaSession.Builder(this, player).setSessionActivity(open)
+            .setMediaButtonPreferences(LOCK_SCREEN_BUTTONS)
+            .setCallback(object : MediaSession.Callback {
+                // Lock screen and notification: back 15 s · play/pause · ahead 15 s (no previous/next track).
+                override fun onConnect(s: MediaSession, c: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+                    MediaSession.ConnectionResult.AcceptedResultBuilder(s)
+                        .setAvailablePlayerCommands(lockScreenCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS))
+                        .setMediaButtonPreferences(LOCK_SCREEN_BUTTONS)
+                        .build()
+            })
+            .build().also { addSession(it) }
         // Picks up where you were (paused) so the widget and play button work straight away.
         Settings(this).current.takeIf { it.isNotBlank() }?.let { Store.get(this, it) }?.takeIf { it.ready }?.let { load(it, play = false) }
     }
