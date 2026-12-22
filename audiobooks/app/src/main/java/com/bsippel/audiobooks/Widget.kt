@@ -40,7 +40,7 @@ class Widget : AppWidgetProvider() {
             val v = RemoteViews(c.packageName, R.layout.widget)
             v.setTextViewText(R.id.widget_title, book?.title ?: "Audiobooks")
             v.setTextViewText(R.id.widget_author, book?.author ?: "")
-            val bmp = book?.let { Ui.cover(it.cover, 240) }
+            val bmp = book?.let { Ui.cover(it.cover, 480) }
             if (bmp != null) v.setImageViewBitmap(R.id.widget_cover, bmp) else v.setImageViewResource(R.id.widget_cover, R.drawable.widget_cover_blank)
             v.setImageViewResource(R.id.widget_play, if (playing) androidx.media3.session.R.drawable.media3_icon_pause
                 else androidx.media3.session.R.drawable.media3_icon_play)

@@ -1,73 +1,102 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 4 wide x 1 tall: cover | author / title | back 15 · play · ahead 15, all in one row. -->
+<!-- 4 x 1: the cover fills the left edge to edge; on the right author, title, and the controls under them. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="6dp"
-    android:paddingTop="6dp"
-    android:paddingEnd="4dp"
-    android:paddingBottom="6dp">
+    android:clipToOutline="true"
+    android:orientation="horizontal">
 
     <ImageView
         android:id="@+id/widget_cover"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
+        android:layout_width="120dp"
+        android:layout_height="match_parent"
         android:scaleType="centerCrop"
         android:src="@drawable/widget_cover_blank" />
 
     <LinearLayout
         android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
+        android:layout_height="match_parent"
         android:layout_weight="1"
-        android:orientation="vertical">
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="2dp">
 
-        <TextView
-            android:id="@+id/widget_title"
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/widget_author"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="#F2F2F2"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/widget_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Audiobooks"
+                    android:textColor="#F2F2F2"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_marginTop="2dp"
+                android:src="@drawable/ic_headphones" />
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="Audiobooks"
-            android:textColor="#F2F2F2"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/widget_author"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="#A0A3AB"
-            android:textSize="12sp" />
+            <ImageView
+                android:id="@+id/widget_back"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_weight="1"
+                android:padding="5dp"
+                android:src="@drawable/media3_icon_skip_back_15"
+                android:tint="#F2F2F2" />
+
+            <ImageView
+                android:id="@+id/widget_play"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_weight="1"
+                android:padding="4dp"
+                android:src="@drawable/media3_icon_play"
+                android:tint="#F2F2F2" />
+
+            <ImageView
+                android:id="@+id/widget_forward"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_weight="1"
+                android:padding="5dp"
+                android:src="@drawable/media3_icon_skip_forward_15"
+                android:tint="#F2F2F2" />
+        </LinearLayout>
     </LinearLayout>
-
-    <ImageView
-        android:id="@+id/widget_back"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:padding="6dp"
-        android:src="@drawable/media3_icon_skip_back_15"
-        android:tint="#F2F2F2" />
-
-    <ImageView
-        android:id="@+id/widget_play"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
-        android:padding="4dp"
-        android:src="@drawable/media3_icon_play"
-        android:tint="#F2F2F2" />
-
-    <ImageView
-        android:id="@+id/widget_forward"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:padding="6dp"
-        android:src="@drawable/media3_icon_skip_forward_15"
-        android:tint="#F2F2F2" />
 </LinearLayout>

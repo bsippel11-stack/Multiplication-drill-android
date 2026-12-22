@@ -67,3 +67,5 @@ blocks, and turning the phone on each screen.
   Space Adventure"), while different series stay apart ("The Hero Game").
 - **1.8** (9): long-press a book (or use the button on its page) to **Correct series**: pick one of your series, type a
   new name, or take it out of any series. Your choice sticks when details are looked up again.
+- **1.9** (10): the widget's new look: the cover fills its left side edge to edge; author, title and a headphones mark
+  on the right with back 15 · play · ahead 15 underneath.

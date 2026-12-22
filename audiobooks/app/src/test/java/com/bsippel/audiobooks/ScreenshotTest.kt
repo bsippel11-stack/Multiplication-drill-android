@@ -94,4 +94,20 @@ class ScreenshotTest {
         org.junit.Assert.assertEquals(Ui.FOREST, Ui.ACCENT)
         shoot(a, "settings-day")
     }
+
+    /** The 4 x 1 widget: cover on the left, text and all three controls inside a ~360 x 80 dp cell. */
+    @Test fun widgetFits() {
+        val app = RuntimeEnvironment.getApplication()
+        val v = android.view.LayoutInflater.from(app).inflate(R.layout.widget, null)
+        val d = app.resources.displayMetrics.density
+        val w = (360 * d).toInt(); val h = (80 * d).toInt()
+        v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+        v.layout(0, 0, w, h)
+        for (id in listOf(R.id.widget_cover, R.id.widget_back, R.id.widget_play, R.id.widget_forward, R.id.widget_title, R.id.widget_author)) {
+            val c = v.findViewById<View>(id)
+            val r = android.graphics.Rect(); c.getDrawingRect(r); (v as ViewGroup).offsetDescendantRectToMyCoords(c, r)
+            org.junit.Assert.assertTrue("view $id out of the cell: $r", c.width > 0 && r.bottom <= h && r.right <= w)
+        }
+        org.junit.Assert.assertEquals(h, v.findViewById<View>(R.id.widget_cover).height)
+    }
 }
