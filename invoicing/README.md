@@ -193,3 +193,8 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 
 - Home: Scan receipt · Expenses, then Parts & prices. Gas is scanned as a receipt (category Gas); typing one in by
   hand is still under Expenses › ⛽ Gas.
+
+## v2.44 — Invoices leave Upcoming jobs
+
+- Upcoming jobs holds quotes only (scheduled ones by visit time, then the rest). Once a job is an invoice it moves to
+  Jobs, even with its visit still ahead; its card there shows the visit (📅).

@@ -335,6 +335,7 @@ class MainActivity : Activity() {
             if (inv.fullAddress().isNotBlank()) c.addView(label(inv.fullAddress(), 14f))
             val status = buildList {
                 add(dateOf(j.created))
+                if (j.visitAt >= today) add("📅 " + SimpleDateFormat("EEE MMM d, h:mm a", Locale.US).format(Date(j.visitAt)))
                 add(if (j.pdfAt > 0) "${inv.kind} PDF made" else "not sent yet")
                 if (inv.totalValue().signum() > 0) add(Invoice.dollars(inv.totalValue()))
                 if (inv.mileage.isNotBlank()) add("${inv.mileage} mi")
@@ -2800,7 +2801,8 @@ class MainActivity : Activity() {
         /** Visits from [today] on (soonest first), then quotes: those with a past visit, then unscheduled, newest first. */
         fun upcomingJobs(jobs: List<Job>, today: Long): List<Job> {
             val quote = { j: Job -> j.invoice.kind == Invoice.KINDS[0] }
-            val visits = jobs.filter { it.visitAt >= today }.sortedBy { it.visitAt }
+            // Only quotes: once it's an invoice it moves down to Jobs, even with its visit still ahead.
+            val visits = jobs.filter { quote(it) && it.visitAt >= today }.sortedBy { it.visitAt }
             val quotes = jobs.filter { quote(it) && it.visitAt < today }.sortedByDescending { maxOf(it.visitAt, it.created) }
             return visits + quotes
         }

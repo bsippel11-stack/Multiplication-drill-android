@@ -110,6 +110,7 @@ class UndoAndDeliveryTest {
         val oldInvoice = Job(id = "old", invoice = Invoice(kind = inv), visitAt = today - 86_400_000)
         val plainInvoice = Job(id = "plain", invoice = Invoice(kind = inv), created = today - 5)
         val up = MainActivity.upcomingJobs(listOf(oldInvoice, quoteNoVisit, later, plainInvoice, soon), today)
-        assertEquals(listOf("soon", "later", "qnv"), up.map { it.id })
+        // "soon" is an invoice: it's in Jobs, not Upcoming.
+        assertEquals(listOf("later", "qnv"), up.map { it.id })
     }
 }
