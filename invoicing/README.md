@@ -198,3 +198,13 @@ Sample PDFs and screens are drawn to `app/build/pdf-preview` and `app/build/scre
 
 - Upcoming jobs holds quotes only (scheduled ones by visit time, then the rest). Once a job is an invoice it moves to
   Jobs, even with its visit still ahead; its card there shows the visit (📅).
+
+## v2.45 — Summary: revenue, profit, miles, hours, $ per hour
+
+- Expenses › **📊 Summary**, for this/last week, this/last month, this/last year or all time:
+  - Money: revenue (invoices, on the day their PDF was made; unpaid part shown), expenses (job expenses, gas, car
+    repairs, receipts not already in a job by category, other), profit.
+  - Hours from trips (leaving until home or the next job: driving plus time on site); a trip left running counts at
+    most 12 h and is flagged. Revenue per hour and profit per hour.
+  - Miles driven, average per trip, miles on invoiced jobs.
+  - Each invoiced job: revenue − expenses = profit, its hours, $/hr and miles (tap to open).

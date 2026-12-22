@@ -2216,10 +2216,92 @@ class MainActivity : Activity() {
         return rec
     }
 
+    /** Revenue, expenses, profit, miles and hours (from trips) for a week, month or year, and $ per hour. */
+    private fun summaryScreen() {
+        page("Summary")
+        val periods = Summary.periods(java.time.LocalDate.now())
+        val prefs = getSharedPreferences("summary", MODE_PRIVATE)
+        val spin = android.widget.Spinner(this, android.widget.Spinner.MODE_DROPDOWN).apply { adapter = pickAdapter(periods.map { it.first }) }
+        col.addView(spin, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(body)
+        val dayFmt = java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+        fun usd(d: java.math.BigDecimal) = (if (d.signum() < 0) "−" else "") + Invoice.dollars(d.abs())
+        fun line(name: String, value: String, size: Float = 16f, bold: Boolean = false) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(label(name, size, bold), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label(value, size, bold).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(-2, -2))
+        }
+        fun draw(i: Int) {
+            val (name, from, to) = periods[i]
+            Problems.step("summary: $name")
+            val r = Summary.build(store.jobs(), store.trips(), store.logs(), from, to)
+            body.removeAllViews()
+            body.addView(label("${from.format(dayFmt)} – ${to.format(dayFmt)}", 13f).apply { alpha = 0.7f })
+
+            fun section(title: String) = card().also { c ->
+                body.addView(c, lp(top = 10))
+                c.addView(label(title, 15f, bold = true).apply { setTextColor(brand) })
+            }
+            section("💵 Money").apply {
+                addView(line("Revenue (${r.invoices} invoice${if (r.invoices == 1) "" else "s"})", usd(r.revenue), 17f, true))
+                addView(label("Invoices are counted on the day their PDF was made.", 12f).apply { alpha = 0.7f })
+                if (r.unpaid.signum() > 0) addView(line("   not marked paid yet", usd(r.unpaid), 14f))
+                addView(line("Expenses", "− ${usd(r.expenses)}", 16f))
+                addView(line("   job expenses (parts on invoices)", usd(r.jobExpenses), 14f))
+                if (r.gas.signum() != 0) addView(line("   gas", usd(r.gas), 14f))
+                if (r.repairs.signum() != 0) addView(line("   car repairs", usd(r.repairs), 14f))
+                for ((cat, v) in r.receipts.toSortedMap()) addView(line("   receipts: ${cat.lowercase()}", usd(v), 14f))
+                if (r.other.signum() != 0) addView(line("   other expenses", usd(r.other), 14f))
+                addView(line("Profit", usd(r.profit), 19f, true).apply {
+                    (getChildAt(1) as TextView).setTextColor(if (r.profit.signum() < 0) 0xFFB00020.toInt() else 0xFF2E7D32.toInt())
+                }, lp(top = 6))
+            }
+            section("⏱ Hours and hourly rate").apply {
+                addView(line("Hours worked (${r.trips} trip${if (r.trips == 1) "" else "s"})", Summary.hoursText(r.hours), 17f, true))
+                addView(line("Revenue per hour", r.rate()?.let { usd(it) + "/hr" } ?: "—", 16f))
+                addView(line("Profit per hour", r.profitRate()?.let { usd(it) + "/hr" } ?: "—", 16f, true))
+                addView(label("Hours come from trips: from leaving until you're home or start the next job (driving and time on site).", 12f).apply { alpha = 0.7f })
+                if (r.longTrips > 0) addView(label("⚠ ${r.longTrips} trip${if (r.longTrips == 1) " was" else "s were"} left running over " +
+                    "${Summary.MAX_TRIP_HOURS.toInt()} hours: counted as ${Summary.MAX_TRIP_HOURS.toInt()}. Fix the times under Expenses (tap the trip).", 13f))
+            }
+            section("🚗 Mileage").apply {
+                addView(line("Miles driven", "${miles(r.miles)} mi", 17f, true))
+                if (r.trips > 0) addView(line("   average per trip", "${miles(r.miles / r.trips)} mi", 14f))
+                if (r.invoices > 0) addView(line("   on invoiced jobs", "${miles(r.jobs.sumOf { it.miles })} mi", 14f))
+            }
+            if (r.jobs.isNotEmpty()) {
+                body.addView(label("Jobs invoiced", 15f, bold = true).apply { setTextColor(brand); setPadding(dp(4), dp(14), dp(4), dp(2)) })
+                for (l in r.jobs) {
+                    val c = card()
+                    body.addView(c, lp(top = 6))
+                    c.addView(label(l.job.title(), 15f, bold = true))
+                    c.addView(label(listOfNotNull(
+                        "${usd(l.revenue)} − ${usd(l.expenses)} = ${usd(l.profit)} profit",
+                        if (l.hours > 0) "${Summary.hoursText(l.hours)} · ${l.rate()?.let { usd(it) }}/hr" else "no trips logged",
+                        if (l.miles > 0) "${miles(l.miles)} mi" else null,
+                    ).joinToString(" · "), 13f))
+                    c.setOnClickListener { show({ jobScreen(l.job.id) }) }
+                }
+            }
+        }
+        val start = prefs.getInt("period", 2).coerceIn(0, periods.size - 1)
+        spin.setSelection(start, false)
+        spin.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                prefs.edit().putInt("period", pos).apply(); draw(pos)
+            }
+        }
+        draw(start)
+    }
+
     // ---- Expenses: gas, car repairs, anything else, and trips ----
 
     private fun historyScreen() {
         page("Expenses")
+        col.addView(button("📊 Summary: revenue, profit, miles, hours", filled = false) { show({ summaryScreen() }) },
+            LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(4) })
         col.addView(button("+ New expense", filled = true) { show({ logScreen(LogKind.OTHER, null) }) },
             LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(4) })
         val quick = hrow()
