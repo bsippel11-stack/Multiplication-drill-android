@@ -110,4 +110,16 @@ class ScreenshotTest {
         }
         org.junit.Assert.assertEquals(h, v.findViewById<View>(R.id.widget_cover).height)
     }
+
+    /** Press and hold Sync to choose how often the server is checked. */
+    @Test fun syncLongPressSetsPeriod() {
+        val app = RuntimeEnvironment.getApplication()
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        all(a.window.decorView).filterIsInstance<android.widget.Button>().first { it.text.toString().contains("Sync") }.performLongClick()
+        val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog() as android.app.AlertDialog
+        val i = Settings.CHECK_CHOICES.indexOf(60)
+        d.listView.performItemClick(d.listView.adapter.getView(i, null, d.listView), i, i.toLong())
+        org.junit.Assert.assertEquals(60, Settings(app).checkMinutes)
+    }
 }

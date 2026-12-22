@@ -69,3 +69,4 @@ blocks, and turning the phone on each screen.
   new name, or take it out of any series. Your choice sticks when details are looked up again.
 - **1.9** (10): the widget's new look: the cover fills its left side edge to edge; author, title and a headphones mark
   on the right with back 15 · play · ahead 15 underneath.
+- **1.10** (11): press and hold **⟳ Sync** to choose how often the server is checked for new books.

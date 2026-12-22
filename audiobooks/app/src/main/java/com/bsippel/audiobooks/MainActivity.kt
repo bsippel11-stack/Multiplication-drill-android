@@ -39,7 +39,9 @@ class MainActivity : Activity() {
         val page = column(14)
         val top = row()
         top.addView(text("Audiobooks", 26f, bold = true), Ui.weight())
-        top.addView(flatButton("⟳ Sync") { Problems.step("Sync now"); Sync.now(this); status.text = "Starting…" })
+        top.addView(flatButton("⟳ Sync") { Problems.step("Sync now"); Sync.now(this); status.text = "Starting…" }.apply {
+            setOnLongClickListener { askCheckEvery(); true }
+        })
         top.addView(flatButton("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) }.margins(l = 8).apply {
             layoutParams = LinearLayout.LayoutParams(dp(52), LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) }
         })
@@ -186,5 +188,21 @@ class MainActivity : Activity() {
             startActivity(Intent(this, BookActivity::class.java).putExtra(BookActivity.ID, b.id))
         }
         return r
+    }
+
+    /** Press and hold Sync: how often the server is checked for new books (same setting as in Settings). */
+    private fun askCheckEvery() {
+        val st = Settings(this)
+        Problems.step("Sync period")
+        val opts = Settings.CHECK_CHOICES
+        AlertDialog.Builder(this).setTitle("Check the server for new books")
+            .setSingleChoiceItems(opts.map { Settings.checkLabel(it) }.toTypedArray(), opts.indexOf(st.checkMinutes)) { d, w ->
+                st.checkMinutes = opts[w]
+                Sync.schedule(this)
+                Problems.step("Sync period: ${Settings.checkLabel(opts[w])}")
+                android.widget.Toast.makeText(this, "Checking: ${Settings.checkLabel(opts[w])}", android.widget.Toast.LENGTH_SHORT).show()
+                d.dismiss()
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 }
