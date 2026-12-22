@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 4 wide x 1 tall: cover | author / title | back 15 · play · ahead 15, all in one row. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -6,21 +7,35 @@
     android:background="@drawable/widget_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="10dp">
+    android:paddingStart="6dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="4dp"
+    android:paddingBottom="6dp">
 
     <ImageView
         android:id="@+id/widget_cover"
-        android:layout_width="72dp"
-        android:layout_height="72dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:scaleType="centerCrop"
         android:src="@drawable/widget_cover_blank" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
+        android:layout_marginStart="8dp"
         android:layout_weight="1"
         android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Audiobooks"
+            android:textColor="#F2F2F2"
+            android:textSize="14sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_author"
@@ -30,48 +45,29 @@
             android:maxLines="1"
             android:textColor="#A0A3AB"
             android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/widget_title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:text="Audiobooks"
-            android:textColor="#F2F2F2"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="4dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <ImageView
-                android:id="@+id/widget_back"
-                android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_weight="1"
-                android:src="@drawable/media3_icon_skip_back_15"
-                android:tint="#F2F2F2" />
-
-            <ImageView
-                android:id="@+id/widget_play"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
-                android:src="@drawable/media3_icon_play"
-                android:tint="#F2F2F2" />
-
-            <ImageView
-                android:id="@+id/widget_forward"
-                android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_weight="1"
-                android:src="@drawable/media3_icon_skip_forward_15"
-                android:tint="#F2F2F2" />
-        </LinearLayout>
     </LinearLayout>
+
+    <ImageView
+        android:id="@+id/widget_back"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:padding="6dp"
+        android:src="@drawable/media3_icon_skip_back_15"
+        android:tint="#F2F2F2" />
+
+    <ImageView
+        android:id="@+id/widget_play"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:padding="4dp"
+        android:src="@drawable/media3_icon_play"
+        android:tint="#F2F2F2" />
+
+    <ImageView
+        android:id="@+id/widget_forward"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:padding="6dp"
+        android:src="@drawable/media3_icon_skip_forward_15"
+        android:tint="#F2F2F2" />
 </LinearLayout>

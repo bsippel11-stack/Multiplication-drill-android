@@ -50,6 +50,19 @@ Why: turning the phone restarted the invoice app's price check and lost the Clau
 Test it: a Robolectric test calls `controller.configurationChange(landscape)` and checks the activity and its views
 are the same objects (`invoicing/.../RotationTest.kt`).
 
+## Rule for every app: fit Brett's phone, clear of the bars
+
+- The phone is a Samsung Galaxy S24 Ultra (SM-S928U): about **384 x 832 dp** (1080 x 2340 px), with a status bar at the
+  top (~32 dp) and the **3-button navigation bar** at the bottom (48 dp). Lay screens out for that size: the main
+  controls of a screen fit in the ~750 dp between the bars without scrolling.
+- Apps target Android 15+, which draws apps behind the bars: every screen applies the window insets (system bars,
+  display cut-out and keyboard) as padding on its root (`setOnApplyWindowInsetsListener`, as in the invoice app's
+  `MainActivity` and the audiobook app's `Ui.dark()`).
+- Test it: a Robolectric layout test at `qualifiers = "w384dp-h832dp-xxhdpi"` checks the controls end above
+  height − 80 dp (`audiobooks/.../ScreenshotTest.kt`).
+- Why: Audiobooks 1.0's player showed only its top row: a spacer `View` with WRAP_CONTENT height stretched to the whole
+  screen and pushed the rest off. Give spacers a fixed height (`LayoutParams(0, 1, 1f)`).
+
 ## Lessons for shrunk (R8) builds
 - Libraries read by reflection (Jackson + Kotlin, like the Anthropic SDK) need their classes matched by a keep rule
   so `@kotlin.Metadata` survives: `-keep,allowshrinking,allowoptimization class com.anthropic.**`.

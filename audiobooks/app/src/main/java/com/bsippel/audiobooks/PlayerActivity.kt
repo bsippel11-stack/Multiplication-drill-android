@@ -132,7 +132,7 @@ class PlayerActivity : Activity() {
         val page = column(20).apply { gravity = Gravity.CENTER_HORIZONTAL }
         val top = row()
         top.addView(text("⌄", 28f, Ui.DIM).apply { setPadding(dp(4), 0, dp(16), 0); setOnClickListener { finish() } })
-        top.addView(View(this), Ui.weight())
+        top.addView(View(this), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
         top.addView(text("Library", 15f, Ui.DIM).apply {
             setOnClickListener { startActivity(Intent(this@PlayerActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)); finish() }
         })
@@ -169,7 +169,7 @@ class PlayerActivity : Activity() {
         val times = row()
         gone = text("0:00", 13f, Ui.DIM)
         left = text("-0:00", 13f, Ui.DIM)
-        times.addView(gone); times.addView(View(this), Ui.weight()); times.addView(left)
+        times.addView(gone); times.addView(View(this), android.widget.LinearLayout.LayoutParams(0, 1, 1f)); times.addView(left)
         page.addView(times, Ui.full())
         bookLeft = text("", 13f, Ui.DIM).apply { gravity = Gravity.CENTER }
         page.addView(bookLeft.margins(t = 2))
@@ -221,8 +221,9 @@ class PlayerActivity : Activity() {
     }
 
     private fun show() {
-        val s = svc ?: return
-        val b = s.book ?: return
+        val s = svc
+        val b = s?.book ?: (pendingBook ?: Settings(this).current).takeIf { it.isNotBlank() }?.let { Store.get(this, it) } ?: return
+        if (s?.book == null) { preview(b); return }
         if (shownCover != b.cover + b.id) {
             shownCover = b.cover + b.id
             val bmp = Ui.cover(b.cover, dp(600))
@@ -254,6 +255,23 @@ class PlayerActivity : Activity() {
             errorLine.text = "Couldn't play this file (tap for details)"
             errorLine.setOnClickListener { Problems.show(this, "Couldn't play", "Player", err) }
         }
+    }
+
+    /** Before the player is ready: the book's cover, chapter and place from the library. */
+    private fun preview(b: Book) {
+        if (shownCover != b.cover + b.id) {
+            shownCover = b.cover + b.id
+            Ui.cover(b.cover, dp(600))?.let { cover.setImageBitmap(it) }
+        }
+        val pos = if (b.finished) 0 else b.positionMs
+        val i = b.chapterAt(pos)
+        chapterTitle.text = if (i >= 0) b.chapters[i].title.ifBlank { "Chapter ${i + 1}" } else b.title
+        author.text = listOf(b.author, if (i >= 0) b.title else "").filter { it.isNotBlank() }.joinToString(" · ")
+        val (start, end) = chapterSpan(b, pos)
+        bar.max = ((end - start) / 1000).toInt().coerceAtLeast(1)
+        bar.progress = ((pos - start) / 1000).toInt()
+        gone.text = Ui.clock(pos - start); left.text = "-" + Ui.clock(end - pos)
+        bookLeft.text = Ui.length(b.durationMs - pos) + " left in the book"
     }
 
     private fun speedLabel(x: Float) = if (x * 10 % 1f == 0f) "%.1f".format(x) else "%.2f".format(x)

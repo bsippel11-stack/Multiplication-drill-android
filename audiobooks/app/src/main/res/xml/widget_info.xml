@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Exactly 4 x 1 cells, not resizable. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/widget"
     android:minWidth="250dp"
-    android:minHeight="90dp"
+    android:minHeight="40dp"
     android:targetCellWidth="4"
     android:targetCellHeight="1"
-    android:resizeMode="horizontal|vertical"
+    android:maxResizeWidth="250dp"
+    android:maxResizeHeight="40dp"
+    android:resizeMode="none"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen"
     android:description="@string/widget_about" />

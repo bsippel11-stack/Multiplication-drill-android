@@ -30,7 +30,7 @@ them with your place saved.
   hours (e.g. 9 PM–6 AM: it starts by itself when you press play then). The last 30 seconds fade out; when it ends
   playback stops and backs up 30 s, over the part that faded. Flip the phone over (screen up ↔ down) to start it
   again at full volume.
-- **Widget:** cover, author, title, back 15 / play-pause / ahead 15. Any tap opens the app and does what was tapped.
+- **Widget** (4 x 1): cover, title, author, back 15 / play-pause / ahead 15. Any tap opens the app and does what was tapped.
 - **Setup screen** (first start, and Settings › Setup & permissions): notifications, no battery limits (so it plays
   and downloads with the screen off and power saving doesn't close it), optional file access (books in a visible
   `Audiobooks` folder), Samsung's Never sleeping apps, and the server login.
@@ -55,3 +55,8 @@ blocks, and turning the phone on each screen.
 - **1.1** (2): a refused login no longer retries the same password until the server hangs up ("Too many authentication
   failures"); it tries once and says the username or password was refused. Pasted passwords lose stray spaces;
   Settings has Show password.
+- **1.2** (3): the player screen showed only its top row (a spacer stretched to the screen's height and pushed the rest
+  off); every screen now stays clear of the status bar and the navigation buttons; the player shows the book before
+  playback is ready. Layout test at the Galaxy S24 Ultra's size.
+- **1.3** (4): every screen stays in portrait; the widget is exactly 4 x 1 (cover, title, author, back 15 · play · ahead 15 in one row).
+

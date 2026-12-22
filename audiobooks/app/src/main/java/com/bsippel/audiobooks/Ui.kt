@@ -110,8 +110,15 @@ object Ui {
         return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
     }
 
+    /** Dark background, and keeps every screen clear of the status bar, the navigation buttons, the camera cut-out
+     *  and the keyboard (Android 15+ draws apps behind them otherwise). */
     fun Activity.dark() {
-        window.statusBarColor = BG; window.navigationBarColor = BG
         window.decorView.setBackgroundColor(BG)
+        findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            android.view.WindowInsets.CONSUMED
+        }
     }
 }
