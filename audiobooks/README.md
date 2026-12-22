@@ -60,3 +60,6 @@ blocks, and turning the phone on each screen.
   playback is ready. Layout test at the Galaxy S24 Ultra's size.
 - **1.3** (4): every screen stays in portrait; the widget is exactly 4 x 1 (cover, title, author, back 15 · play · ahead 15 in one row).
 
+- **1.4** (5): the player spreads out to fill the screen (bigger cover, even spacing); smaller one-line chapter list with lengths on the right.
+- **1.5** (6): follows the phone's dark/light mode. Highlights are venom green in dark mode and deep forest green in light mode, including the chosen item in dropdowns (it was nearly invisible before).
+- **1.6** (7): each series in the library starts folded into one card; tap it to open or fold its books.

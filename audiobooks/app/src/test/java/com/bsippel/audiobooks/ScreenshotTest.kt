@@ -44,6 +44,8 @@ class ScreenshotTest {
         File("build/screenshots/$name.txt").writeText(dump(v).toString())
     }
 
+    private fun all(v: View): List<View> = listOf(v) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it)) } } ?: emptyList())
+
     @Test fun screens() {
         val app = RuntimeEnvironment.getApplication()
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
@@ -53,7 +55,16 @@ class ScreenshotTest {
             chapters = listOf(Chapter("Chapter 1", 0), Chapter("Chapter 2", 900_000)))
         Store.put(app, b)
         Settings(app).current = b.id
-        shoot(Robolectric.buildActivity(MainActivity::class.java).setup().get(), "library")
+        Store.put(app, b.copy(id = "b2", title = "The War Game 6", seriesNumber = "6", positionMs = 0))
+        val lib = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        fun texts() = all(lib.window.decorView).filterIsInstance<android.widget.TextView>().map { it.text.toString() }
+        // A series starts folded: its card, not its books.
+        org.junit.Assert.assertTrue(texts().contains("The War Game"))
+        org.junit.Assert.assertFalse(texts().contains("6. The War Game 6"))
+        shoot(lib, "library")
+        all(lib.window.decorView).filterIsInstance<android.widget.TextView>().first { it.text == "The War Game" }.let { (it.parent.parent as View).performClick() }
+        org.junit.Assert.assertTrue(texts().contains("6. The War Game 6"))
+        shoot(lib, "library-open")
         shoot(Robolectric.buildActivity(BookActivity::class.java, android.content.Intent().putExtra(BookActivity.ID, b.id)).setup().get(), "book")
         val player = Robolectric.buildActivity(PlayerActivity::class.java, android.content.Intent().putExtra(PlayerActivity.BOOK, b.id)).setup().get()
         shoot(player, "player")
@@ -61,11 +72,26 @@ class ScreenshotTest {
         // Brett's Galaxy S24 Ultra: 384 x 832 dp, less the status bar (~32 dp) and the 3-button bar (48 dp).
         val d = player.resources.displayMetrics.density
         val h = player.resources.displayMetrics.heightPixels - ((32 + 48) * d).toInt()
-        fun all(v: View): List<View> = listOf(v) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it)) } } ?: emptyList())
         val buttons = all(player.window.decorView).filterIsInstance<android.widget.ImageButton>()
         org.junit.Assert.assertEquals(5, buttons.size)
         buttons.forEach { val y = IntArray(2).also { a -> it.getLocationInWindow(a) }[1]; org.junit.Assert.assertTrue("controls off screen at $y", y + it.height <= h) }
         // The book shows straight away, before the player service connects.
         org.junit.Assert.assertTrue(all(player.window.decorView).filterIsInstance<android.widget.TextView>().any { it.text.toString() == "Chapter 1" })
+    }
+
+    /** Highlights: venom green in dark mode, deep forest green in light mode. */
+    @Test @Config(qualifiers = "+night") fun nightGreen() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(RuntimeEnvironment.getApplication())
+        val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        org.junit.Assert.assertEquals(Ui.VENOM, Ui.ACCENT)
+        org.junit.Assert.assertTrue(Ui.night)
+        shoot(a, "settings-night")
+    }
+
+    @Test @Config(qualifiers = "+notnight") fun dayGreen() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(RuntimeEnvironment.getApplication())
+        val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        org.junit.Assert.assertEquals(Ui.FOREST, Ui.ACCENT)
+        shoot(a, "settings-day")
     }
 }

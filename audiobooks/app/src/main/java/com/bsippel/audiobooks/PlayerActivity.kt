@@ -21,6 +21,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import com.bsippel.audiobooks.Ui.choices
 import com.bsippel.audiobooks.Ui.column
 import com.bsippel.audiobooks.Ui.dark
 import com.bsippel.audiobooks.Ui.dp
@@ -137,18 +138,25 @@ class PlayerActivity : Activity() {
             setOnClickListener { startActivity(Intent(this@PlayerActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)); finish() }
         })
         page.addView(top, Ui.full())
+        // Spaces that share out the room left on the screen, so the player fills it evenly (no gap at the bottom).
+        fun gap(w: Float = 1f) = page.addView(View(this), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, w))
+        gap(0.6f)
 
         cover = ImageView(this).apply {
             adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER
             clipToOutline = true; background = Ui.round(Ui.CARD, dp(14).toFloat())
             setOnClickListener { svc?.book?.let { startActivity(Intent(this@PlayerActivity, BookActivity::class.java).putExtra(BookActivity.ID, it.id)) } }
         }
-        page.addView(cover, LinearLayout.LayoutParams(dp(300), dp(300)).apply { topMargin = dp(12) })
+        // As wide as the screen allows (336 dp on the S24 Ultra), up to 360 dp.
+        val side = dp((resources.configuration.screenWidthDp - 48).coerceIn(220, 360))
+        page.addView(cover, LinearLayout.LayoutParams(side, side).apply { topMargin = dp(6) })
+        gap()
 
         chapterTitle = text("", 20f, bold = true).apply { gravity = Gravity.CENTER; maxLines = 2 }
-        page.addView(chapterTitle.margins(t = 22))
+        page.addView(chapterTitle.margins(t = 8))
         author = text("", 15f, Ui.DIM).apply { gravity = Gravity.CENTER; maxLines = 1 }
         page.addView(author.margins(t = 4))
+        gap()
 
         bar = SeekBar(this).apply {
             progressTintList = ColorStateList.valueOf(Ui.ACCENT); thumbTintList = ColorStateList.valueOf(Ui.ACCENT)
@@ -165,7 +173,7 @@ class PlayerActivity : Activity() {
                 }
             })
         }
-        page.addView(bar.margins(t = 18))
+        page.addView(bar.margins(t = 8))
         val times = row()
         gone = text("0:00", 13f, Ui.DIM)
         left = text("-0:00", 13f, Ui.DIM)
@@ -173,19 +181,21 @@ class PlayerActivity : Activity() {
         page.addView(times, Ui.full())
         bookLeft = text("", 13f, Ui.DIM).apply { gravity = Gravity.CENTER }
         page.addView(bookLeft.margins(t = 2))
+        gap()
 
         val controls = row().apply { gravity = Gravity.CENTER }
         controls.addView(icon(androidx.media3.session.R.drawable.media3_icon_previous, 48) { svc?.chapter(-1) })
         controls.addView(icon(androidx.media3.session.R.drawable.media3_icon_skip_back_15, 56) { svc?.skip(-PlayerService.SKIP_MS) })
         playBtn = icon(androidx.media3.session.R.drawable.media3_icon_play, 84) { svc?.toggle() }.apply {
-            imageTintList = ColorStateList.valueOf(android.graphics.Color.BLACK)
+            imageTintList = ColorStateList.valueOf(Ui.BG)
             background = Ui.round(Ui.TEXT, dp(42).toFloat()); setPadding(dp(18), dp(18), dp(18), dp(18))
             layoutParams = LinearLayout.LayoutParams(dp(84), dp(84)).apply { leftMargin = dp(10); rightMargin = dp(10) }
         }
         controls.addView(playBtn)
         controls.addView(icon(androidx.media3.session.R.drawable.media3_icon_skip_forward_15, 56) { svc?.skip(PlayerService.SKIP_MS) })
         controls.addView(icon(androidx.media3.session.R.drawable.media3_icon_next, 48) { svc?.chapter(1) })
-        page.addView(controls.margins(t = 18), Ui.full())
+        page.addView(controls.margins(t = 8), Ui.full())
+        gap()
 
         val bottom = row().apply { gravity = Gravity.CENTER }
         speedBtn = text("1.0×", 17f, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(12)); setOnClickListener { askSpeed() } }
@@ -196,10 +206,11 @@ class PlayerActivity : Activity() {
         }
         val chaptersBtn = text("☰", 22f).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(8)); setOnClickListener { askChapter() } }
         bottom.addView(speedBtn, Ui.weight()); bottom.addView(moonBtn, Ui.weight()); bottom.addView(chaptersBtn, Ui.weight())
-        page.addView(bottom.margins(t = 22), Ui.full())
+        page.addView(bottom, Ui.full())
         val labels = row()
         listOf("Speed", "Sleep timer", "Chapters").forEach { labels.addView(text(it, 12f, Ui.DIM).apply { gravity = Gravity.CENTER }, Ui.weight()) }
         page.addView(labels, Ui.full())
+        gap(0.6f)
 
         errorLine = text("", 14f, Ui.RED).apply { gravity = Gravity.CENTER; visibility = View.GONE }
         page.addView(errorLine.margins(t = 12))
@@ -241,7 +252,7 @@ class PlayerActivity : Activity() {
         }
         val speed = s.player.playbackParameters.speed.coerceAtLeast(0.1f)
         bookLeft.text = buildString {
-            if (i >= 0) append("Chapter ${i + 1} of ${b.chapters.size} · ")
+            if (i >= 0) append("${i + 1} of ${b.chapters.size} · ")
             append(Ui.length(((b.durationMs - pos) / speed).toLong())).append(" left in the book")
         }
         playBtn.setImageResource(if (s.player.playWhenReady) androidx.media3.session.R.drawable.media3_icon_pause
@@ -286,15 +297,32 @@ class PlayerActivity : Activity() {
             }.show()
     }
 
+    /** The chapter list: one line each, its length on the right, the one playing in orange. */
     private fun askChapter() {
         val s = svc ?: return; val b = s.book ?: return
         if (b.chapters.isEmpty()) { AlertDialog.Builder(this).setMessage("This book has no chapters.").setPositiveButton("OK", null).show(); return }
         val now = b.chapterAt(s.position)
-        val names = b.chapters.mapIndexed { i, c -> "${c.title.ifBlank { "Chapter ${i + 1}" }}   ·   ${Ui.clock(b.chapterEnd(i) - c.startMs)}" }
-        val d = AlertDialog.Builder(this).setTitle("Chapters")
-            .setSingleChoiceItems(names.toTypedArray(), now) { d, w -> s.seekGlobal(b.chapters[w].startMs); d.dismiss() }
+        val adapter = object : android.widget.BaseAdapter() {
+            override fun getCount() = b.chapters.size
+            override fun getItem(i: Int) = b.chapters[i]
+            override fun getItemId(i: Int) = i.toLong()
+            override fun getView(i: Int, old: View?, parent: android.view.ViewGroup?): View {
+                val r = row().apply { setPadding(dp(20), dp(11), dp(20), dp(11)) }
+                val c = b.chapters[i]
+                val color = if (i == now) Ui.ACCENT else Ui.TEXT
+                r.addView(text(c.title.ifBlank { "Chapter ${i + 1}" }, 14f, color, bold = i == now).apply {
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                }, Ui.weight())
+                r.addView(text(Ui.clock(b.chapterEnd(i) - c.startMs), 13f, if (i == now) Ui.ACCENT else Ui.DIM).apply {
+                    setPadding(dp(12), 0, 0, 0)
+                })
+                return r
+            }
+        }
+        val d = AlertDialog.Builder(this).setTitle("Chapters · ${b.chapters.size}")
+            .setAdapter(adapter) { d, w -> s.seekGlobal(b.chapters[w].startMs); d.dismiss() }
             .setNegativeButton("Close", null).create()
-        d.setOnShowListener { d.listView?.setSelection((now - 2).coerceAtLeast(0)) }
+        d.setOnShowListener { d.listView?.setSelection((now - 3).coerceAtLeast(0)) }
         d.show()
     }
 
@@ -307,7 +335,7 @@ class PlayerActivity : Activity() {
         var pick = st.sleepMinutes
         box.addView(text("Length", 15f, Ui.DIM))
         val lenRow = android.widget.Spinner(this)
-        lenRow.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, lengths.map { "$it minutes" })
+        choices(lenRow, lengths.map { "$it minutes" })
         lenRow.setSelection(lengths.indexOfFirst { it >= pick }.coerceAtLeast(0))
         lenRow.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) { pick = lengths[pos] }

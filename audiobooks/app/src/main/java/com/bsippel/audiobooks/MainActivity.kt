@@ -115,10 +115,46 @@ class MainActivity : Activity() {
         }
         if (books.isEmpty() && s.serverSet) list.addView(text("No books yet. New ones on the server download here by themselves.", 15f, Ui.DIM))
         for (shelf in Shelves.group(books)) {
-            list.addView(text(shelf.name, 20f, bold = true).margins(t = 14, b = 6))
-            if (shelf.name != "Books") list.addView(text("${shelf.books.size} book${if (shelf.books.size == 1) "" else "s"}", 13f, Ui.DIM).margins(b = 6))
-            shelf.books.forEach { list.addView(tile(it).margins(b = 8)) }
+            if (shelf.name == "Books") {
+                list.addView(text(shelf.name, 20f, bold = true).margins(t = 14, b = 6))
+                shelf.books.forEach { list.addView(tile(it).margins(b = 8)) }
+                continue
+            }
+            // A series starts folded into one card; tapping its name opens (or folds) its books.
+            val key = shelf.name.lowercase()
+            val isOpen = key in openSeries
+            list.addView(seriesCard(shelf, isOpen) {
+                if (!openSeries.add(key)) openSeries.remove(key)
+                Problems.step((if (key in openSeries) "Open" else "Fold") + " series ${shelf.name}")
+                fill()
+            }.margins(t = 6, b = 8))
+            if (isOpen) shelf.books.forEach { list.addView(tile(it).margins(l = 16, b = 8)) }
         }
+    }
+
+    /** Series the user has opened in the library; the rest stay folded. Kept while the app runs. */
+    private val openSeries = mutableSetOf<String>()
+
+    private fun seriesCard(shelf: Shelves.Shelf, open: Boolean, onTap: () -> Unit): LinearLayout {
+        val r = row().apply { background = Ui.round(Ui.CARD, dp(12).toFloat()); setPadding(dp(10), dp(10), dp(12), dp(10)); gravity = Gravity.CENTER_VERTICAL }
+        val first = shelf.books.firstOrNull { it.cover.isNotBlank() } ?: shelf.books.first()
+        r.addView(coverView(first, 64))
+        val t = column(0).apply { setPadding(dp(12), 0, dp(8), 0) }
+        t.addView(text(shelf.name, 17f, bold = true).apply { maxLines = 2 })
+        val authors = shelf.books.map { it.author }.filter { it.isNotBlank() }.distinct()
+        if (authors.isNotEmpty()) t.addView(text(authors.joinToString(", "), 13f, Ui.DIM).apply { maxLines = 1 })
+        val n = shelf.books.size
+        val done = shelf.books.count { it.finished }
+        val loading = shelf.books.count { !it.ready }
+        t.addView(text(buildString {
+            append("$n book${if (n == 1) "" else "s"}")
+            if (done > 0) append(" · $done finished")
+            if (loading > 0) append(" · $loading downloading")
+        }, 13f, if (loading > 0) Ui.ACCENT else Ui.DIM))
+        r.addView(t, Ui.weight())
+        r.addView(text(if (open) "▾" else "▸", 22f, Ui.ACCENT))
+        r.setOnClickListener { onTap() }
+        return r
     }
 
     private fun tile(b: Book): LinearLayout {

@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -15,6 +14,7 @@ import android.widget.Switch
 import android.widget.Toast
 import com.bsippel.audiobooks.Ui.button
 import com.bsippel.audiobooks.Ui.card
+import com.bsippel.audiobooks.Ui.choices
 import com.bsippel.audiobooks.Ui.column
 import com.bsippel.audiobooks.Ui.dark
 import com.bsippel.audiobooks.Ui.flatButton
@@ -40,7 +40,7 @@ class SettingsActivity : Activity() {
     private fun field(label: String, value: String, type: Int = InputType.TYPE_CLASS_TEXT, hint: String = ""): EditText {
         page.addView(text(label, 13f, Ui.DIM).margins(t = 10))
         return EditText(this).apply {
-            setText(value); inputType = type; setTextColor(Ui.TEXT); setHintTextColor(0xFF666870.toInt()); this.hint = hint
+            setText(value); inputType = type; setTextColor(Ui.TEXT); setHintTextColor(Ui.DIM); this.hint = hint
             isSingleLine = true
         }.also { page.addView(it) }
     }
@@ -80,7 +80,7 @@ class SettingsActivity : Activity() {
         heading("Checking for new books")
         page.addView(text("How often the app looks on the server for new books (and downloads them).", 13f, Ui.DIM))
         val spin = Spinner(this)
-        spin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, Settings.CHECK_CHOICES.map { Settings.checkLabel(it) })
+        choices(spin, Settings.CHECK_CHOICES.map { Settings.checkLabel(it) })
         spin.setSelection(Settings.CHECK_CHOICES.indexOf(s.checkMinutes).coerceAtLeast(0))
         spin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) {
@@ -101,7 +101,7 @@ class SettingsActivity : Activity() {
         val key = field("Claude API key", s.apiKey, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, "sk-ant-…")
         val models = Lookup.MODELS
         val mSpin = Spinner(this)
-        mSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, models.map { it.second })
+        choices(mSpin, models.map { it.second })
         mSpin.setSelection(models.indexOfFirst { it.first == s.model }.coerceAtLeast(0))
         mSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) { s.model = models[pos].first }

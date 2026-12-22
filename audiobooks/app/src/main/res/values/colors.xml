@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Highlights: deep forest green in light mode (values-night: venom green). -->
+    <color name="accent">#1E5631</color>
+</resources>

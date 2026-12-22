@@ -18,14 +18,48 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
 
-/** Small helpers for screens built in code, in the player's dark look. */
+/** Small helpers for screens built in code. Colors follow the phone's dark/light mode (set by [dark]). */
 object Ui {
-    const val BG = 0xFF101114.toInt()
-    const val CARD = 0xFF1C1D22.toInt()
-    const val TEXT = 0xFFF2F2F2.toInt()
-    const val DIM = 0xFFA0A3AB.toInt()
-    const val ACCENT = 0xFFF5A623.toInt()
+    /** Highlights in dark mode: a neon "venom" green, like YETI's Venom color. */
+    const val VENOM = 0xFF9CF01C.toInt()
+    /** Highlights in light mode: a deep forest green. */
+    const val FOREST = 0xFF1E5631.toInt()
+    var night = true; private set
+    var BG = 0xFF101114.toInt(); private set
+    var CARD = 0xFF1C1D22.toInt(); private set
+    var TEXT = 0xFFF2F2F2.toInt(); private set
+    var DIM = 0xFFA0A3AB.toInt(); private set
+    var FAINT = 0xFF2A2C33.toInt(); private set
+    var ACCENT = VENOM; private set
+    /** Text on an ACCENT background. */
+    var ON_ACCENT = Color.BLACK; private set
     const val RED = 0xFFE5534B.toInt()
+
+    fun mode(c: Context) {
+        night = (c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) !=
+            android.content.res.Configuration.UI_MODE_NIGHT_NO
+        if (night) {
+            BG = 0xFF101114.toInt(); CARD = 0xFF1C1D22.toInt(); TEXT = 0xFFF2F2F2.toInt(); DIM = 0xFFA0A3AB.toInt()
+            FAINT = 0xFF2A2C33.toInt(); ACCENT = VENOM; ON_ACCENT = Color.BLACK
+        } else {
+            BG = 0xFFF5F6F2.toInt(); CARD = 0xFFFFFFFF.toInt(); TEXT = 0xFF16181B.toInt(); DIM = 0xFF5B6068.toInt()
+            FAINT = 0xFFE3E5DF.toInt(); ACCENT = FOREST; ON_ACCENT = Color.WHITE
+        }
+    }
+
+    /** A dropdown whose choices are readable, with the chosen one in the highlight color. */
+    fun Context.choices(spin: android.widget.Spinner, items: List<String>) {
+        spin.adapter = object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, items) {
+            override fun getView(i: Int, v: View?, parent: android.view.ViewGroup) =
+                super.getView(i, v, parent).also { (it as TextView).setTextColor(TEXT) }
+            override fun getDropDownView(i: Int, v: View?, parent: android.view.ViewGroup) =
+                super.getDropDownView(i, v, parent).also {
+                    val t = it as TextView; val on = i == spin.selectedItemPosition
+                    t.setTextColor(if (on) ACCENT else TEXT); t.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                    if (t is android.widget.CheckedTextView) t.checkMarkTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+                }
+        }
+    }
 
     fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -34,7 +68,7 @@ object Ui {
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
-    fun Context.button(s: String, color: Int = ACCENT, textColor: Int = Color.BLACK, onClick: () -> Unit) = Button(this).apply {
+    fun Context.button(s: String, color: Int = ACCENT, textColor: Int = ON_ACCENT, onClick: () -> Unit) = Button(this).apply {
         text = s; isAllCaps = false; setTextColor(textColor); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         background = round(color, dp(24).toFloat())
         setPadding(dp(18), dp(10), dp(18), dp(10))
@@ -93,7 +127,7 @@ object Ui {
             clipToOutline = true; background = round(CARD, dp(8).toFloat())
             layoutParams = LinearLayout.LayoutParams(px, px)
         } else text(b.title.take(1).uppercase(), sizeDp / 2.5f, DIM, true).apply {
-            gravity = Gravity.CENTER; background = round(0xFF2A2C33.toInt(), dp(8).toFloat())
+            gravity = Gravity.CENTER; background = round(FAINT, dp(8).toFloat())
             layoutParams = LinearLayout.LayoutParams(px, px)
         }
     }
@@ -113,7 +147,20 @@ object Ui {
     /** Dark background, and keeps every screen clear of the status bar, the navigation buttons, the camera cut-out
      *  and the keyboard (Android 15+ draws apps behind them otherwise). */
     fun Activity.dark() {
+        mode(this)
         window.decorView.setBackgroundColor(BG)
+        // Dark status-bar icons on the light background, light ones on the dark.
+        val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (night) 0 else light, light)
+        // Switching dark/light mode while a screen is open redraws it in the new colors (turning the phone still doesn't).
+        val wasNight = night
+        registerComponentCallbacks(object : android.content.ComponentCallbacks {
+            override fun onConfigurationChanged(c: android.content.res.Configuration) {
+                val n = (c.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) != android.content.res.Configuration.UI_MODE_NIGHT_NO
+                if (n != wasNight && !isFinishing) { unregisterComponentCallbacks(this); recreate() }
+            }
+            @Deprecated("") override fun onLowMemory() {}
+        })
         findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
             val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
