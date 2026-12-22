@@ -254,8 +254,8 @@ object Sync {
             b = b.copy(
                 title = pick(info?.title, null, b.title), author = pick(info?.author, null, b.author),
                 narrator = pick(info?.narrator, null, b.narrator.ifBlank { t.composer }),
-                series = if (info != null) info.series else b.series,
-                seriesNumber = if (info != null) info.seriesNumber else b.seriesNumber,
+                series = if (info != null && !b.seriesFixed) info.series else b.series,
+                seriesNumber = if (info != null && !b.seriesFixed) info.seriesNumber else b.seriesNumber,
                 published = pick(info?.published, g?.published, b.published), publisher = pick(info?.publisher, g?.publisher, b.publisher),
                 summary = pick(info?.summary, g?.summary, b.summary), lookedUp = done,
             )

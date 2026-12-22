@@ -11,8 +11,8 @@ android {
         applicationId = "com.bsippel.audiobooks"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 9
+        versionName = "1.8"
     }
     signingConfigs {
         // The repo's shared key, so new builds install over old ones.

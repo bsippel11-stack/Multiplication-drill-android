@@ -60,6 +60,8 @@ data class Book(
     val added: Long = System.currentTimeMillis(),
     /** True once Claude / Google Books were asked, so it isn't asked again on every sync. */
     val lookedUp: Boolean = false,
+    /** True once the user set the series by hand: lookups leave series and number alone. */
+    val seriesFixed: Boolean = false,
 ) {
     val durationMs get() = files.sumOf { it.durationMs }
     val size get() = files.sumOf { it.size }
@@ -107,7 +109,7 @@ data class Book(
         .put("chapters", JSONArray().apply { chapters.forEach { put(it.json()) } })
         .put("status", status.name).put("downloaded", downloaded)
         .put("positionMs", positionMs).put("finished", finished).put("lastPlayed", lastPlayed)
-        .put("added", added).put("lookedUp", lookedUp)
+        .put("added", added).put("lookedUp", lookedUp).put("seriesFixed", seriesFixed)
 
     companion object {
         fun from(o: JSONObject): Book {
@@ -123,6 +125,7 @@ data class Book(
                 status = runCatching { Status.valueOf(o.optString("status")) }.getOrDefault(Status.DOWNLOADING),
                 downloaded = o.optLong("downloaded"), positionMs = o.optLong("positionMs"), finished = o.optBoolean("finished"),
                 lastPlayed = o.optLong("lastPlayed"), added = o.optLong("added", System.currentTimeMillis()),
+                seriesFixed = o.optBoolean("seriesFixed"),
                 lookedUp = o.optBoolean("lookedUp"),
             )
         }
@@ -136,10 +139,49 @@ object Shelves {
     /** "5" → 5.0, "2.5" → 2.5, "" → a big number (at the end). */
     fun number(s: String): Double = Regex("""\d+(\.\d+)?""").find(s)?.value?.toDoubleOrNull() ?: 9999.0
 
+    /** A series name reduced to its core: "The War Game: A LitRPG Space Adventure" → "war game",
+     *  "Hero Game Series" → "hero game". Two names with the same core are the same series. */
+    fun core(name: String): String {
+        var n = name.lowercase().replace('’', '\'').replace("&", " and ")
+        n = n.split(':', '(', '[', '|', '—', '–').first()          // drop subtitles
+        n = n.split(" - ").first()
+        n = n.replace(Regex("""\b(book|volume|vol|part)\b.*$"""), "")  // "… Book 4"
+        n = n.replace(Regex("""[^a-z0-9' ]"""), " ")
+        val words = n.split(' ').filter { it.isNotBlank() }.toMutableList()
+        while (words.size > 1 && words.first() in setOf("the", "a", "an")) words.removeAt(0)
+        while (words.size > 1 && words.last() in setOf("series", "saga", "trilogy", "cycle", "chronicles", "novels", "books", "litrpg")) words.removeAt(words.size - 1)
+        return words.joinToString(" ")
+    }
+
+    private fun person(a: String) = a.lowercase().replace(Regex("[^a-z]"), "")
+
+    /** Same series when the authors match (or one is unknown) and one core name is the other, or starts with it
+     *  word for word ("war game" and "war game space adventure"). "Hero Game" and "War Game" stay apart. */
+    fun sameSeries(a: Book, b: Book): Boolean {
+        // A series picked by hand joins any book with exactly that series name, whoever the author.
+        if ((a.seriesFixed || b.seriesFixed) && a.series.trim().equals(b.series.trim(), ignoreCase = true)) return true
+        val pa = person(a.author); val pb = person(b.author)
+        if (pa.isNotEmpty() && pb.isNotEmpty() && pa != pb) return false
+        val ca = core(a.series); val cb = core(b.series)
+        if (ca.isEmpty() || cb.isEmpty()) return false
+        if (ca == cb) return true
+        val (short, long) = if (ca.length <= cb.length) ca to cb else cb to ca
+        return short.contains(' ') && long.startsWith("$short ")
+    }
+
     fun group(books: List<Book>): List<Shelf> {
-        val bySeries = books.filter { it.series.isNotBlank() }.groupBy { it.series.trim().lowercase() }
-        val series = bySeries.values.map { list ->
-            Shelf(list.first().series.trim(), list.sortedWith(compareBy({ number(it.seriesNumber) }, { it.title.lowercase() })))
+        val groups = mutableListOf<MutableList<Book>>()
+        for (b in books.filter { it.series.isNotBlank() }) {
+            val g = groups.firstOrNull { g -> g.any { sameSeries(it, b) } }
+            if (g != null) g.add(b) else groups.add(mutableListOf(b))
+        }
+        val series = groups.map { list ->
+            val sorted = list.sortedWith(compareBy({ number(it.seriesNumber) }, { it.title.lowercase() }))
+            // Show the name most books use; on a tie, the earliest book's. Without a subtitle after a colon.
+            val counts = list.groupingBy { it.series.trim().substringBefore(':').trim() }.eachCount()
+            val top = counts.values.max()
+            val name = sorted.map { it.series.trim().substringBefore(':').trim() }.first { counts[it] == top }
+            Shelf(name, sorted)
         }.sortedBy { it.name.lowercase().removePrefix("the ") }
         val alone = books.filter { it.series.isBlank() }.sortedBy { it.title.lowercase().removePrefix("the ") }
         return series + if (alone.isEmpty()) emptyList() else listOf(Shelf("Books", alone))

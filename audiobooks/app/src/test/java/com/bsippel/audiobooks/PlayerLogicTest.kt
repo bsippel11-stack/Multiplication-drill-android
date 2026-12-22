@@ -79,4 +79,38 @@ class PlayerLogicTest {
         assertEquals(listOf("First", "Third"), shelves[0].books.map { it.title })
         assertEquals(listOf("Alone", "The Traveler"), shelves[1].books.map { it.title })
     }
+
+    @Test fun similarSeriesNamesShareAShelf() {
+        fun bk(id: String, series: String, n: String, author: String = "August Aird") =
+            Book(id, id, false, emptyList(), "T$id", author = author, series = series, seriesNumber = n, status = Status.READY)
+        val shelves = Shelves.group(listOf(
+            bk("1", "The War Game", "4"),
+            bk("2", "The War Game: A LitRPG Space Adventure", "1"),
+            bk("3", "War Game Series", "2"),
+            bk("4", "The Hero Game", "5"),
+            bk("5", "The War Game", "3", author = "Someone Else"),
+            bk("6", "The Runeforge Chronicles", "1", author = "Kade Harmon"),
+            bk("7", "Runeforge", "2", author = "Kade Harmon"),
+        ))
+        val names = shelves.map { it.name to it.books.map { b -> b.id } }
+        org.junit.Assert.assertEquals(listOf(
+            "The Hero Game" to listOf("4"),
+            "The Runeforge Chronicles" to listOf("6", "7"),
+            "The War Game" to listOf("2", "3", "1"),
+            "The War Game" to listOf("5"),
+        ), names)
+        org.junit.Assert.assertEquals("war game", Shelves.core("The War Game: A LitRPG Space Adventure"))
+        org.junit.Assert.assertEquals("war game", Shelves.core("The War Game, Book 4"))
+    }
+
+    @Test fun seriesPickedByHandJoinsThatShelf() {
+        fun bk(id: String, series: String, author: String, fixed: Boolean = false) =
+            Book(id, id, false, emptyList(), "T$id", author = author, series = series, seriesNumber = id, status = Status.READY, seriesFixed = fixed)
+        // Different authors normally keep two "The War Game" series apart; a hand-picked one joins.
+        val shelves = Shelves.group(listOf(bk("1", "The War Game", "August Aird"), bk("2", "The War Game", "A. Aird", fixed = true)))
+        org.junit.Assert.assertEquals(1, shelves.size)
+        org.junit.Assert.assertEquals(listOf(SeriesFix.NEW, SeriesFix.NONE, "The War Game"), SeriesFix.options(listOf(bk("1", "The War Game", "x"))))
+        val b = bk("3", "Old", "x", fixed = true)
+        org.junit.Assert.assertTrue(Book.from(b.json()).seriesFixed)
+    }
 }

@@ -63,3 +63,7 @@ blocks, and turning the phone on each screen.
 - **1.4** (5): the player spreads out to fill the screen (bigger cover, even spacing); smaller one-line chapter list with lengths on the right.
 - **1.5** (6): follows the phone's dark/light mode. Highlights are venom green in dark mode and deep forest green in light mode, including the chosen item in dropdowns (it was nearly invisible before).
 - **1.6** (7): each series in the library starts folded into one card; tap it to open or fold its books.
+- **1.7** (8): series with similar names by the same author share one shelf ("The War Game" and "The War Game: A LitRPG
+  Space Adventure"), while different series stay apart ("The Hero Game").
+- **1.8** (9): long-press a book (or use the button on its page) to **Correct series**: pick one of your series, type a
+  new name, or take it out of any series. Your choice sticks when details are looked up again.
