@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Audiobooks</string>
+    <string name="widget_about">The book you\'re listening to, with play and skip 15 s</string>
+</resources>

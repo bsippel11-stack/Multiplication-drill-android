@@ -1,6 +1,6 @@
 # Brett's Android side projects
 
-One app per folder (`invoicing/` is the Sippel Plumbing invoice app). Plain Kotlin views, built in code.
+One app per folder (`invoicing/` is the Sippel Plumbing invoice app, `audiobooks/` the audiobook player). Plain Kotlin views, built in code.
 Work goes on the session's branch; build, copy the APK to `dist/`, commit, push, send the APK.
 
 ## Rule for every app build: built-in problem reports (where / what / why + Copy)

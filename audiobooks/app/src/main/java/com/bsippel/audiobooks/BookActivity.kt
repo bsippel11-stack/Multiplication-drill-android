@@ -1,0 +1,163 @@
+package com.bsippel.audiobooks
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.ProgressDialog
+import android.content.Intent
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
+import com.bsippel.audiobooks.Ui.button
+import com.bsippel.audiobooks.Ui.column
+import com.bsippel.audiobooks.Ui.coverView
+import com.bsippel.audiobooks.Ui.dark
+import com.bsippel.audiobooks.Ui.dp
+import com.bsippel.audiobooks.Ui.flatButton
+import com.bsippel.audiobooks.Ui.margins
+import com.bsippel.audiobooks.Ui.row
+import com.bsippel.audiobooks.Ui.text
+import kotlin.concurrent.thread
+
+/** A book: cover at the top, its details, and Listen / Delete. */
+class BookActivity : Activity() {
+    private lateinit var page: LinearLayout
+    private lateinit var id: String
+    private val refresh: () -> Unit = { runOnUiThread { if (!isDestroyed) build() } }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        Problems.install(this)
+        id = intent.getStringExtra(ID).orEmpty()
+        Problems.step("Book details")
+        dark()
+        page = column(18)
+        setContentView(ScrollView(this).apply { addView(page) })
+    }
+
+    override fun onResume() { super.onResume(); Store.listen(refresh); build() }
+    override fun onPause() { super.onPause(); Store.unlisten(refresh) }
+
+    private fun build() {
+        val b = Store.get(this, id) ?: run { finish(); return }
+        page.removeAllViews()
+        val big = Ui.cover(b.cover, dp(340))
+        if (big != null) page.addView(ImageView(this).apply {
+            setImageBitmap(big); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER
+            clipToOutline = true; background = Ui.round(Ui.CARD, dp(12).toFloat())
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(320)).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        }) else page.addView(coverView(b, 220).apply {
+            (layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
+        })
+
+        page.addView(text(b.title, 24f, bold = true).apply { gravity = Gravity.CENTER }.margins(t = 16))
+        if (b.author.isNotBlank()) page.addView(text(b.author, 17f, Ui.DIM).apply { gravity = Gravity.CENTER }.margins(t = 2))
+        if (b.seriesLine.isNotBlank()) page.addView(text(b.seriesLine, 15f, Ui.ACCENT).apply { gravity = Gravity.CENTER }.margins(t = 4))
+
+        val buttons = row().apply { gravity = Gravity.CENTER }
+        val listenLabel = if (!b.ready) "Downloading ${Sync.percent(b.downloaded, b.size)}" else "▶  Listen"
+        buttons.addView(button(listenLabel) {
+            if (!b.ready) return@button
+            Problems.step("Listen")
+            startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.BOOK, b.id).putExtra(PlayerActivity.DO, PlayerActivity.PLAY))
+        }, Ui.weight())
+        buttons.addView(button("Delete", Ui.RED, Ui.TEXT) { askDelete(b) }.apply {
+            layoutParams = Ui.weight().apply { leftMargin = dp(12) }
+        })
+        page.addView(buttons.margins(t = 18, b = 14))
+
+        if (b.positionMs > 0 && !b.finished && b.durationMs > 0)
+            page.addView(text("You're ${b.positionMs * 100 / b.durationMs}% in · ${Ui.length(b.durationMs - b.positionMs)} left", 14f, Ui.DIM)
+                .apply { gravity = Gravity.CENTER }.margins(b = 10))
+
+        fun line(name: String, value: String) {
+            if (value.isBlank()) return
+            val r = row()
+            r.addView(text(name, 14f, Ui.DIM).apply { layoutParams = LinearLayout.LayoutParams(dp(110), LinearLayout.LayoutParams.WRAP_CONTENT) })
+            r.addView(text(value, 15f), Ui.weight())
+            page.addView(r.margins(b = 6))
+        }
+        line("Title", b.title)
+        line("Author", b.author)
+        line("Narrator", b.narrator)
+        line("Series", b.seriesLine)
+        line("Published", b.published)
+        line("Publisher", b.publisher)
+        if (b.durationMs > 0) line("Length", Ui.length(b.durationMs) + if (b.chapters.isNotEmpty()) " · ${b.chapters.size} chapters" else "")
+
+        if (b.summary.isNotBlank()) {
+            page.addView(text("Summary", 18f, bold = true).margins(t = 14, b = 6))
+            page.addView(text(b.summary, 15f).apply { setLineSpacing(0f, 1.2f) })
+        } else if (b.ready) page.addView(text(
+            if (Settings(this).apiKey.isBlank()) "No summary found. Add a Claude API key in Settings to look books up on the web."
+            else "No summary found yet.", 14f, Ui.DIM).margins(t = 12))
+
+        if (b.ready) page.addView(flatButton("Look up details again") { lookUp(b) }.apply { layoutParams = Ui.wrap() }.margins(t = 18))
+    }
+
+    private fun lookUp(b: Book) {
+        Problems.step("Look up again")
+        Toast.makeText(this, "Looking up \"${b.title}\"…", Toast.LENGTH_SHORT).show()
+        thread {
+            val log = StringBuilder()
+            try {
+                Store.update(this, b.id) { it?.copy(lookedUp = false, cover = "", summary = "") }
+                java.io.File(Store.folder(this, b.id), "cover.jpg").delete()
+                Sync.finish(this, b.id, Settings(this)) { log.appendLine(it) }
+                runOnUiThread { Toast.makeText(this, "Updated", Toast.LENGTH_SHORT).show() }
+            } catch (e: Throwable) {
+                runOnUiThread { Problems.show(this, "Couldn't look it up", "Book details › Look up again", e, extra = log.toString() + Lookup.lastReport) }
+            }
+        }
+    }
+
+    private fun askDelete(b: Book) {
+        Problems.step("Delete?")
+        AlertDialog.Builder(this).setTitle("Delete \"${b.title}\"?")
+            .setMessage("This deletes it from the server (${Scan.name(b.remotePath)}) and from this phone. It can't be undone.")
+            .setPositiveButton("Delete") { _, _ -> delete(b) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun delete(b: Book) {
+        Problems.step("Delete")
+        PlayerService.live?.let { if (it.book?.id == b.id) it.unload() }
+        val wait = ProgressDialog.show(this, null, "Deleting…", true)
+        thread {
+            val log = StringBuilder()
+            try {
+                val s = Settings(this)
+                Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
+                    log.appendLine("connected")
+                    if (b.remoteIsDir) server.delete(b.remotePath)
+                    else b.files.forEach { server.delete(it.remote) }
+                    log.appendLine("deleted ${b.remotePath}")
+                    // rtorrent's note about the download, if it sits next to it.
+                    val meta = b.remotePath + ".meta"
+                    if (server.exists(meta)) { server.delete(meta); log.appendLine("deleted $meta") }
+                }
+                Store.remove(this, b.id)
+                runOnUiThread { wait.dismiss(); Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show(); finish() }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    wait.dismiss()
+                    val r = Problems.report("Book › Delete \"${b.title}\" on the server", e, extra = log.toString(), likely = Sync.why(e))
+                    Problems.save(this, r)
+                    AlertDialog.Builder(this).setTitle("Couldn't delete it on the server")
+                        .setMessage("${e.message ?: e.javaClass.simpleName}\n\nLikely why: ${Sync.why(e)}\n\n" +
+                            "You can delete it from this phone only; the app then won't download it again.")
+                        .setPositiveButton("Delete from phone only") { _, _ ->
+                            Store.ignore(this, b.remotePath); Store.remove(this, b.id); finish()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .setNeutralButton("Copy details") { _, _ -> Problems.copy(this, r) }.show()
+                }
+            }
+        }
+    }
+
+    companion object { const val ID = "id" }
+}

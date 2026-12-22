@@ -1,0 +1,146 @@
+package com.bsippel.audiobooks
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.bsippel.audiobooks.Ui.button
+import com.bsippel.audiobooks.Ui.card
+import com.bsippel.audiobooks.Ui.column
+import com.bsippel.audiobooks.Ui.coverView
+import com.bsippel.audiobooks.Ui.dark
+import com.bsippel.audiobooks.Ui.dp
+import com.bsippel.audiobooks.Ui.flatButton
+import com.bsippel.audiobooks.Ui.margins
+import com.bsippel.audiobooks.Ui.row
+import com.bsippel.audiobooks.Ui.text
+
+/** The library: books grouped by series, a "continue" bar, and Sync / Settings. */
+class MainActivity : Activity() {
+    private lateinit var status: TextView
+    private lateinit var list: LinearLayout
+    private val main = Handler(Looper.getMainLooper())
+    private var pending = false
+    private val refresh: () -> Unit = {
+        if (!pending) { pending = true; main.postDelayed({ pending = false; if (!isDestroyed) fill() }, 500) }
+    }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        Problems.install(this)
+        Problems.step("Library")
+        dark()
+        val page = column(14)
+        val top = row()
+        top.addView(text("Audiobooks", 26f, bold = true), Ui.weight())
+        top.addView(flatButton("⟳ Sync") { Problems.step("Sync now"); Sync.now(this); status.text = "Starting…" })
+        top.addView(flatButton("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) }.margins(l = 8).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(52), LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) }
+        })
+        page.addView(top)
+        status = text("", 13f, Ui.DIM).apply { setOnClickListener { syncDetails() } }
+        page.addView(status.margins(t = 4, b = 8))
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(list)
+        setContentView(ScrollView(this).apply { addView(page); isFillViewport = true })
+
+        Problems.takeCrash(this)?.let { r ->
+            AlertDialog.Builder(this).setTitle("The app closed unexpectedly last time")
+                .setMessage("Copy the details and paste them to Claude to get it fixed.")
+                .setPositiveButton("OK", null).setNeutralButton("Copy details") { _, _ -> Problems.copy(this, r) }.show()
+        }
+        if (b == null && SetupActivity.needed(this)) startActivity(Intent(this, SetupActivity::class.java))
+        Sync.schedule(this)
+        if (b == null && Settings(this).serverSet) Sync.now(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Store.listen(refresh); Sync.listen(refresh); PlayerService.live?.listen(refresh)
+        fill()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Store.unlisten(refresh); Sync.unlisten(refresh); PlayerService.live?.unlisten(refresh)
+    }
+
+    private fun syncDetails() {
+        val e = Sync.lastError
+        if (e != null) Problems.show(this, "Couldn't check the server", "Checking the server for new books", e,
+            message = Sync.last, extra = Sync.log)
+        else if (Sync.log.isNotBlank()) AlertDialog.Builder(this).setTitle("Last check").setMessage(Sync.log.takeLast(3000))
+            .setPositiveButton("OK", null).setNeutralButton("Copy") { _, _ -> Problems.copy(this, Sync.log) }.show()
+    }
+
+    private fun fill() {
+        val s = Settings(this)
+        status.text = Sync.status.ifBlank { Sync.last.ifBlank { if (s.serverSet) "Checks the server ${Settings.checkLabel(s.checkMinutes).lowercase()}" else "" } }
+        status.setTextColor(if (Sync.lastError != null && Sync.status.isBlank()) Ui.RED else Ui.DIM)
+        list.removeAllViews()
+        val books = Store.all(this)
+        if (!s.serverSet) {
+            val c = card()
+            c.addView(text("Connect your server", 18f, bold = true))
+            c.addView(text("Enter the seedbox's address, username and password in Settings. New books in its download folder then " +
+                "download to this phone by themselves.", 14f, Ui.DIM).margins(t = 4, b = 8))
+            c.addView(button("Settings") { startActivity(Intent(this, SettingsActivity::class.java)) }.apply { layoutParams = Ui.wrap() })
+            list.addView(c.margins(b = 14))
+        }
+        // Continue listening.
+        val cur = PlayerService.live?.book ?: s.current.takeIf { it.isNotBlank() }?.let { Store.get(this, it) }
+        if (cur != null && cur.ready) {
+            val c = card()
+            val r = row()
+            r.addView(coverView(cur, 56))
+            val t = column(0).apply { setPadding(dp(12), 0, dp(8), 0) }
+            t.addView(text("Continue", 12f, Ui.ACCENT, true))
+            t.addView(text(cur.title, 16f, bold = true).apply { maxLines = 2 })
+            t.addView(text("${Ui.length((cur.durationMs - cur.positionMs).coerceAtLeast(0))} left", 13f, Ui.DIM))
+            r.addView(t, Ui.weight())
+            val playing = PlayerService.live?.let { it.book?.id == cur.id && it.player.isPlaying } == true
+            r.addView(button(if (playing) "❚❚" else "▶") {
+                startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.BOOK, cur.id)
+                    .putExtra(PlayerActivity.DO, if (playing) PlayerActivity.PAUSE else PlayerActivity.PLAY))
+            })
+            c.addView(r)
+            c.setOnClickListener { startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.BOOK, cur.id)) }
+            list.addView(c.margins(b = 14))
+        }
+        if (books.isEmpty() && s.serverSet) list.addView(text("No books yet. New ones on the server download here by themselves.", 15f, Ui.DIM))
+        for (shelf in Shelves.group(books)) {
+            list.addView(text(shelf.name, 20f, bold = true).margins(t = 14, b = 6))
+            if (shelf.name != "Books") list.addView(text("${shelf.books.size} book${if (shelf.books.size == 1) "" else "s"}", 13f, Ui.DIM).margins(b = 6))
+            shelf.books.forEach { list.addView(tile(it).margins(b = 8)) }
+        }
+    }
+
+    private fun tile(b: Book): LinearLayout {
+        val r = row().apply { background = Ui.round(Ui.CARD, dp(12).toFloat()); setPadding(dp(10), dp(10), dp(10), dp(10)) }
+        r.addView(coverView(b, 64))
+        val t = column(0).apply { setPadding(dp(12), 0, 0, 0) }
+        val num = if (b.series.isNotBlank() && b.seriesNumber.isNotBlank()) "${b.seriesNumber}. " else ""
+        t.addView(text(num + b.title, 16f, bold = true).apply { maxLines = 2 })
+        if (b.author.isNotBlank()) t.addView(text(b.author, 13f, Ui.DIM).apply { maxLines = 1 })
+        val state = when {
+            !b.ready -> "Downloading · ${Sync.percent(b.downloaded, b.size)}"
+            b.finished -> "Finished"
+            b.positionMs > 0 && b.durationMs > 0 -> "${(b.positionMs * 100 / b.durationMs)}% · ${Ui.length(b.durationMs - b.positionMs)} left"
+            else -> Ui.length(b.durationMs)
+        }
+        t.addView(text(state, 13f, if (!b.ready) Ui.ACCENT else Ui.DIM))
+        r.addView(t, Ui.weight())
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setOnClickListener {
+            Problems.step("Open book ${b.title}")
+            startActivity(Intent(this, BookActivity::class.java).putExtra(BookActivity.ID, b.id))
+        }
+        return r
+    }
+}

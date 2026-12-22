@@ -1,0 +1,54 @@
+# Audiobooks
+
+A personal audiobook player (package `com.bsippel.audiobooks`, a separate app from the invoice app).
+It downloads new audiobooks from the seedbox over SFTP, keeps a library grouped by series, and plays
+them with your place saved.
+
+## What it does
+
+- **Downloads by itself.** Every 15 minutes (Settings: 15 min … 12 h, or only when you tap Sync) it looks
+  in the server's download folder (`downloads/rtorrent` by default), and downloads books it doesn't have yet,
+  picking up where it stopped if a download is cut off. Files changed in the last 10 minutes are still
+  downloading on the server and wait for the next check. Wi-Fi only by default.
+- **What counts as a book:** an audio file in the folder; a folder of audio (mp3 parts in order, "CD 1"/"Disc 2"
+  folders included); each .m4b in a folder holding several (an author's or series' pack); book folders inside a
+  series folder. rtorrent's `.meta` files and non-audio files are skipped.
+- **Details and cover:** the file's own tags, cover and chapters first; then Claude with a web search (your API key,
+  Settings) for title, author, narrator, series and number, published date, publisher and the publisher's summary,
+  and a cover; Google Books (free) fills gaps. Default model Claude Opus 5.6 (about 10–20¢ a book; Sonnet and
+  Haiku are cheaper choices in Settings). Opus 5.6 needs the API account's standard 30-day data retention.
+- **Chapters:** .m4b QuickTime chapter tracks and Nero `chpl` lists, mp3 ID3 `CHAP` frames; a book of several
+  files without chapters gets one chapter per file.
+- **Library:** series in book order, then the other books; a "Continue" bar for the book you're on.
+- **Book screen:** cover, title, author, narrator, series, published, publisher, summary; **Listen** and
+  **Delete** (deletes on the server, and its `.meta` file, and on the phone; if the server can't be reached,
+  "Delete from phone only" also stops it being downloaded again).
+- **Player:** cover, chapter, author, chapter progress with time gone / left, previous chapter, back 15 s,
+  play/pause, ahead 15 s, next chapter, speed, sleep timer, chapter list. Lock screen and headphone controls.
+  Your place is saved every 5 seconds and on pause; Play resumes there (a new or finished book starts at the beginning).
+- **Sleep timer:** tap the moon to start (tap again to stop). Press and hold for the length and the automatic
+  hours (e.g. 9 PM–6 AM: it starts by itself when you press play then). The last 30 seconds fade out; when it ends
+  playback stops and backs up 30 s, over the part that faded. Flip the phone over (screen up ↔ down) to start it
+  again at full volume.
+- **Widget:** cover, author, title, back 15 / play-pause / ahead 15. Any tap opens the app and does what was tapped.
+- **Setup screen** (first start, and Settings › Setup & permissions): notifications, no battery limits (so it plays
+  and downloads with the screen off and power saving doesn't close it), optional file access (books in a visible
+  `Audiobooks` folder), Samsung's Never sleeping apps, and the server login.
+- **Problem reports** (repo rule): crashes and every error have Copy details; Settings › Problem reports.
+
+The server login and the Claude key are typed in on the phone (Settings) and stored only there.
+The server's SSH key is remembered on the first connection; if it ever changes, the password isn't sent.
+
+## Build
+
+```sh
+./gradlew testDebugUnitTest assembleDebug
+```
+
+Tests: scan rules on the seedbox's layout, name guessing, chapters from built .m4b/.mp3 files, sleep timer/flip/hours,
+a real SFTP server (Apache MINA) for listing, resumed downloads and deletes, a fake Claude that answers with web-search
+blocks, and turning the phone on each screen.
+
+## Versions
+
+- **1.0** (1): first version.
