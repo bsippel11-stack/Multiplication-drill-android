@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.widget.LinearLayout
+import android.widget.Toast
 import android.widget.ScrollView
 import android.widget.TextView
 import com.bsippel.audiobooks.Ui.button
@@ -38,9 +39,12 @@ class MainActivity : Activity() {
         dark()
         val page = column(14)
         val top = row()
-        top.addView(text("Audiobooks", 26f, bold = true), Ui.weight())
+        top.addView(text("Audiobooks", 24f, bold = true).apply { maxLines = 1 }, Ui.weight())
         top.addView(flatButton("⟳ Sync") { Problems.step("Sync now"); Sync.now(this); status.text = "Starting…" }.apply {
             setOnLongClickListener { askCheckEvery(); true }
+        })
+        top.addView(flatButton("+") { askAdd() }.margins(l = 8).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(52), LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) }
         })
         top.addView(flatButton("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) }.margins(l = 8).apply {
             layoutParams = LinearLayout.LayoutParams(dp(52), LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) }
@@ -60,6 +64,7 @@ class MainActivity : Activity() {
         if (b == null && SetupActivity.needed(this)) startActivity(Intent(this, SetupActivity::class.java))
         Sync.schedule(this)
         if (b == null && Settings(this).serverSet) Sync.now(this)
+        takeShared(intent)
     }
 
     override fun onResume() {
@@ -167,7 +172,8 @@ class MainActivity : Activity() {
         t.addView(text(num + b.title, 16f, bold = true).apply { maxLines = 2 })
         if (b.author.isNotBlank()) t.addView(text(b.author, 13f, Ui.DIM).apply { maxLines = 1 })
         val state = when {
-            !b.ready -> "Downloading · ${Sync.percent(b.downloaded, b.size)}"
+            b.status == Status.SERVER -> "On the seedbox · ${b.serverPercent}%"
+            !b.ready -> "Downloading to the phone · ${Sync.percent(b.downloaded, b.size)}"
             b.finished -> "Finished"
             b.positionMs > 0 && b.durationMs > 0 -> "${(b.positionMs * 100 / b.durationMs)}% · ${Ui.length(b.durationMs - b.positionMs)} left"
             else -> Ui.length(b.durationMs)
@@ -204,5 +210,98 @@ class MainActivity : Activity() {
                 d.dismiss()
             }
             .setNegativeButton("Cancel", null).show()
+    }
+
+    // ---- Adding downloads to the seedbox: + button, a shared magnet link, or an opened .torrent file ----
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); takeShared(intent) }
+
+    /** A magnet link or .torrent file sent to the app from the browser, Files or a share. */
+    private fun takeShared(i: Intent?) {
+        i ?: return
+        if (i.getBooleanExtra(TAKEN, false)) return
+        val text = i.dataString?.takeIf { Magnet.isMagnet(it) } ?: i.getStringExtra(Intent.EXTRA_TEXT)?.let { Magnet.find(it) }
+        @Suppress("DEPRECATION")
+        val uri = (if (i.action == Intent.ACTION_SEND) i.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM) else null)
+            ?: i.data?.takeIf { it.scheme == "content" || it.scheme == "file" }
+        if (text == null && uri == null) return
+        i.putExtra(TAKEN, true)
+        if (text != null) confirmAdd(text, null, null) else readTorrent(uri!!)
+    }
+
+    private fun readTorrent(uri: android.net.Uri) {
+        val bytes = runCatching { contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.getOrElse {
+            Problems.show(this, "Couldn't open that file", "Library › Add .torrent", it); return
+        }
+        if (!Magnet.looksLikeTorrent(bytes)) {
+            AlertDialog.Builder(this).setMessage("That file isn't a .torrent file.").setPositiveButton("OK", null).show(); return
+        }
+        val name = uri.lastPathSegment?.substringAfterLast('/')
+        confirmAdd(null, bytes, name)
+    }
+
+    /** + : paste a magnet link (one on the clipboard is filled in) or pick a .torrent file. */
+    private fun askAdd() {
+        Problems.step("Add download")
+        val clip = runCatching {
+            getSystemService(android.content.ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+        }.getOrNull()?.let { Magnet.find(it) }
+        val box = column(20)
+        box.addView(text("Magnet link", 13f, Ui.DIM))
+        val field = android.widget.EditText(this).apply {
+            hint = "magnet:?xt=…"; setText(clip.orEmpty()); setTextColor(Ui.TEXT); setHintTextColor(Ui.DIM); maxLines = 3
+        }
+        box.addView(field)
+        box.addView(text("Downloads to ${Settings(this).booksFolder} on the seedbox, then to this phone when it's done.", 12f, Ui.DIM).margins(t = 8))
+        val d = AlertDialog.Builder(this).setTitle("Add to the seedbox").setView(box)
+            .setPositiveButton("Add magnet link") { _, _ ->
+                val m = Magnet.find(field.text.toString())
+                if (m == null) AlertDialog.Builder(this).setMessage("That isn't a magnet link (they start with magnet:?).").setPositiveButton("OK", null).show()
+                else send(m, null, null)
+            }
+            .setNeutralButton("Pick .torrent file") { _, _ ->
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/x-bittorrent", "application/octet-stream")), PICK_TORRENT)
+            }
+            .setNegativeButton("Cancel", null).create()
+        d.show()
+    }
+
+    @Deprecated("") override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(req, res, data)
+        if (req == PICK_TORRENT && res == RESULT_OK) data?.data?.let { readTorrent(it) }
+    }
+
+    private fun confirmAdd(magnet: String?, torrent: ByteArray?, fileName: String?) {
+        val name = magnet?.let { Magnet.name(it) } ?: torrent?.let { Magnet.torrentName(it) } ?: fileName ?: "this download"
+        AlertDialog.Builder(this).setTitle("Add to the seedbox?").setMessage(name)
+            .setPositiveButton("Add") { _, _ -> send(magnet, torrent, fileName) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun send(magnet: String?, torrent: ByteArray?, fileName: String?) {
+        Problems.step("Add ${if (magnet != null) "magnet link" else ".torrent file"}")
+        status.text = "Adding to the seedbox…"
+        val log = StringBuilder()
+        Thread {
+            try {
+                val name = Sync.add(this, magnet, torrent, fileName) { log.appendLine(it) }
+                runOnUiThread {
+                    status.text = "Added: $name. It downloads to the phone when the seedbox is done."
+                    Toast.makeText(this, "Added to the seedbox", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    status.text = "Couldn't add it"
+                    Problems.show(this, "Couldn't add it to the seedbox", "Library › Add to the seedbox", e, extra = log.toString())
+                }
+            }
+        }.start()
+    }
+
+    companion object {
+        private const val PICK_TORRENT = 41
+        private const val TAKEN = "audiobooks.taken"
     }
 }

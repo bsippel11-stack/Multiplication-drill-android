@@ -65,6 +65,82 @@ class Server private constructor(private val session: Session, private val sftp:
         if (local.length() != size) throw java.io.IOException("Download of ${Scan.name(remote)} stopped at ${local.length()} of $size bytes")
     }
 
+    /** The login's home folder on the server, e.g. /home/brett. */
+    val home: String by lazy { runCatching { sftp.home }.getOrDefault("").trimEnd('/') }
+
+    /** [path] as the server sees it from /: relative paths start in [home]. */
+    fun absolute(path: String) = if (path.startsWith("/")) path.trimEnd('/') else "$home/${path.trim('/')}"
+
+    /** Reads [remote] from byte [skip] on. */
+    fun streamFrom(remote: String, skip: Long): java.io.InputStream = sftp.get(remote, null, skip)
+
+    /** Writes [bytes] to [remote] (a .torrent into the watch folder). */
+    fun upload(bytes: ByteArray, remote: String) {
+        val tmp = "$remote.part"
+        sftp.put(java.io.ByteArrayInputStream(bytes), tmp, ChannelSftp.OVERWRITE)
+        runCatching { sftp.rm(remote) }
+        sftp.rename(tmp, remote)
+    }
+
+    /** Runs a shell command on the server; returns what it printed. [input] goes to its stdin. */
+    fun exec(cmd: String, input: ByteArray? = null, timeoutMs: Long = 20_000): String {
+        val ch = session.openChannel("exec") as com.jcraft.jsch.ChannelExec
+        ch.setCommand(cmd)
+        val err = java.io.ByteArrayOutputStream()
+        ch.setErrStream(err)
+        val out = java.io.ByteArrayOutputStream()
+        val ins = ch.inputStream
+        val os = ch.outputStream
+        ch.connect(timeoutMs.toInt())
+        try {
+            input?.let { os.write(it); os.flush() }
+            os.close()
+            val buf = ByteArray(16384)
+            val end = System.currentTimeMillis() + timeoutMs
+            while (true) {
+                while (ins.available() > 0) { val n = ins.read(buf); if (n < 0) break; out.write(buf, 0, n) }
+                if (ch.isClosed) { if (ins.available() > 0) continue; break }
+                if (System.currentTimeMillis() > end) throw java.io.IOException("The server command didn't finish in time")
+                Thread.sleep(50)
+            }
+        } finally { ch.disconnect() }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    /** One request over a Unix socket on the server (rTorrent's control socket), through the SSH login. */
+    fun socketCall(socketPath: String, request: ByteArray, timeoutMs: Int = 20_000): ByteArray {
+        val ch = session.openChannel("direct-streamlocal@openssh.com") as com.jcraft.jsch.ChannelDirectStreamLocal
+        ch.socketPath = socketPath
+        return channelCall(ch, request, timeoutMs)
+    }
+
+    /** One request to host:port as seen from the server (rTorrent listening on 127.0.0.1:5000, say). */
+    fun tcpCall(host: String, port: Int, request: ByteArray, timeoutMs: Int = 20_000): ByteArray {
+        val ch = session.openChannel("direct-tcpip") as com.jcraft.jsch.ChannelDirectTCPIP
+        ch.setHost(host); ch.setPort(port)
+        return channelCall(ch, request, timeoutMs)
+    }
+
+    private fun channelCall(ch: com.jcraft.jsch.Channel, request: ByteArray, timeoutMs: Int): ByteArray {
+        val ins = ch.inputStream
+        val os = ch.outputStream
+        ch.connect(timeoutMs)
+        try {
+            os.write(request); os.flush()
+            return ins.readBytes()
+        } finally { ch.disconnect() }
+    }
+
+    /** Makes folder [path] and any missing folders above it. */
+    fun mkdirs(path: String) {
+        val abs = absolute(path)
+        var cur = ""
+        for (part in abs.split('/').filter { it.isNotEmpty() }) {
+            cur += "/$part"
+            if (!exists(cur)) runCatching { sftp.mkdir(cur) }
+        }
+    }
+
     fun exists(path: String): Boolean = try { sftp.lstat(path); true } catch (e: SftpException) {
         if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) false else throw e
     }
@@ -88,6 +164,78 @@ class Server private constructor(private val session: Session, private val sftp:
     }
 
     companion object {
+        /** Files smaller than this come down over one connection. */
+        var PARALLEL_FROM = 16L * 1024 * 1024
+
+        /**
+         * Downloads [remote] in [parts] pieces at once, each over its own login from [open], which is usually
+         * several times faster from a seedbox than one connection. Carries on after an interruption: how far each
+         * piece got is kept in `<file>.parts` next to it. [progress] gets the bytes so far.
+         */
+        fun downloadParallel(first: Server, open: () -> Server, remote: String, size: Long, local: File, parts: Int,
+                             progress: (Long) -> Unit) {
+            val marks = File(local.path + ".parts")
+            if (parts <= 1 || size < PARALLEL_FROM || (!marks.exists() && local.exists() && local.length() in 1 until size)) {
+                // Small file, one connection chosen, or an earlier one-connection download to finish.
+                first.download(remote, size, local) { progress(it); true }; return
+            }
+            if (!marks.exists() && local.exists() && local.length() == size) { progress(size); return }
+            local.parentFile?.mkdirs()
+            // Each piece: start, how far it got, end.
+            val n = parts.coerceIn(2, 16)
+            val saved = runCatching {
+                marks.readLines().filter { it.isNotBlank() }.map { l -> l.trim().split(' ').map { it.toLong() } }
+                    .takeIf { it.isNotEmpty() && it.all { r -> r.size == 3 } && it.last()[2] == size }
+            }.getOrNull()
+            val starts = saved?.map { it[0] } ?: (0 until n).map { size * it / n }
+            val ends = saved?.map { it[2] } ?: (1..n).map { size * it / n }
+            val done = java.util.concurrent.atomic.AtomicLongArray(starts.size).also { a ->
+                saved?.forEachIndexed { i, r -> a.set(i, r[1] - r[0]) }
+            }
+            java.io.RandomAccessFile(local, "rw").use { if (it.length() != size) it.setLength(size) }
+            fun save() = synchronized(marks) {
+                marks.writeText(starts.indices.joinToString("\n") { "${starts[it]} ${starts[it] + done.get(it)} ${ends[it]}" })
+            }
+            save()
+            fun total() = (0 until done.length()).sumOf { done.get(it) }
+            val failed = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+            val threads = starts.indices.map { i ->
+                Thread {
+                    var own: Server? = null
+                    try {
+                        if (starts[i] + done.get(i) >= ends[i]) return@Thread
+                        val srv = if (i == 0) first else open().also { own = it }
+                        java.io.RandomAccessFile(local, "rw").use { raf ->
+                            var pos = starts[i] + done.get(i)
+                            raf.seek(pos)
+                            srv.streamFrom(remote, pos).use { ins ->
+                                val buf = ByteArray(64 * 1024)
+                                while (pos < ends[i] && failed.get() == null) {
+                                    val want = minOf(buf.size.toLong(), ends[i] - pos).toInt()
+                                    val r = ins.read(buf, 0, want)
+                                    if (r < 0) throw java.io.IOException("The server ended ${Scan.name(remote)} early")
+                                    raf.write(buf, 0, r); pos += r; done.addAndGet(i, r.toLong())
+                                }
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        failed.compareAndSet(null, e)
+                    } finally { runCatching { own?.close() } }
+                }.apply { name = "download-$i"; start() }
+            }
+            var lastSave = System.currentTimeMillis()
+            while (threads.any { it.isAlive }) {
+                Thread.sleep(250)
+                progress(total())
+                if (System.currentTimeMillis() - lastSave > 2000) { save(); lastSave = System.currentTimeMillis() }
+            }
+            save()
+            failed.get()?.let { throw it }
+            if (total() != size) throw java.io.IOException("Download of ${Scan.name(remote)} stopped at ${total()} of $size bytes")
+            marks.delete()
+            progress(size)
+        }
+
         /** Logs in. [savedKey] is the key remembered last time ("" the first time); [saveKey] remembers a new one. */
         fun open(host: String, port: Int, user: String, password: String, savedKey: String, saveKey: (String) -> Unit,
                  timeoutMs: Int = 20_000): Server {

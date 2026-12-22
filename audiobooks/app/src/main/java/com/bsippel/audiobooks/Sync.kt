@@ -39,6 +39,7 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
 object Sync {
     private const val PERIODIC = "check-server"
     private const val NOW = "check-server-now"
+    private const val SOON = "check-server-soon"
     private const val CHANNEL = "sync"
     private const val NOTE_ID = 7
 
@@ -105,29 +106,48 @@ object Sync {
         try {
             if (!s.serverSet) { last = "Set up the server in Settings"; return true }
             say("Connecting to ${s.host}…")
-            note("connect ${s.user}@${s.host}:${s.port}, password ${s.password.length} characters, folder ${s.folder}")
+            note("connect ${s.user}@${s.host}:${s.port}, password ${s.password.length} characters, folder ${s.booksFolder}")
             Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
                 note("connected")
-                val all = server.listAll(s.folder)
-                note("${all.size} files under ${s.folder}")
-                val (found, busy) = Scan.books(s.folder, all, System.currentTimeMillis() / 1000)
+                if (s.profile.isNotBlank()) server.mkdirs(s.booksFolder)
+                val all = server.listAll(s.booksFolder)
+                note("${all.size} files under ${s.booksFolder}")
+                val (scanFound, scanBusy) = Scan.books(s.booksFolder, all, System.currentTimeMillis() / 1000)
+                // rTorrent says exactly which downloads are finished; without it, "no change for 10 minutes" decides.
+                val rt = runCatching { RTorrent.connect(server, s, ::note) }.getOrNull()
+                val torrents = rt?.let { r -> runCatching { r.list() }.onFailure { note("rTorrent: couldn't list torrents: ${it.message}") }.getOrNull() }
+                if (torrents != null) note("rTorrent: ${torrents.size} torrents, ${torrents.count { !it.complete }} still downloading")
+                val (found, busy) = split(scanFound, scanBusy, torrents, server::absolute)
                 note("${found.size} books, ${busy.size} still downloading: ${busy.joinToString { Scan.name(it.path) }}")
+                val onSeedbox = torrents?.let { showOnSeedbox(c, s, it, server::absolute) } ?: emptyList()
                 val have = Store.all(c).associateBy { it.id }
                 val ignored = Store.ignored(c)
                 val todo = found.filter { f -> f.path !in ignored && (have[f.id]?.ready != true) }
                 note("${todo.size} to download: ${todo.joinToString { Scan.name(it.path) }}")
+                val open = { Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }) }
                 var added = 0
                 for ((i, f) in todo.withIndex()) {
                     val label = f.guess.title.take(40)
-                    fetch(c, server, f, s) { done -> say("Downloading ${i + 1} of ${todo.size}: $label · ${percent(done, f.size)}") }
-                    note("downloaded ${f.path} (${f.size} bytes)")
+                    val t = torrents?.firstOrNull { matches(server.absolute(f.path), it) }
+                    val started = System.currentTimeMillis()
+                    fetch(c, server, open, f, s, t?.hash.orEmpty()) { done -> say("Downloading ${i + 1} of ${todo.size}: $label · ${percent(done, f.size)}") }
+                    val secs = ((System.currentTimeMillis() - started) / 1000).coerceAtLeast(1)
+                    note("downloaded ${f.path} (${f.size} bytes in ${secs}s, ${f.size / secs / 1024} KB/s, ${s.connections} connections)")
                     say("Reading $label…")
                     finish(c, f.id, s, ::note)
                     added++
+                    if (s.cleanup) runCatching { cleanUp(c, server, rt, t, f, found, s, ::note) }
+                        .onFailure { note("clean-up of ${f.path} failed: ${it.javaClass.simpleName}: ${it.message}") }
                 }
                 last = "Checked ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())}" +
                     when (added) { 0 -> " · nothing new"; 1 -> " · 1 new book"; else -> " · $added new books" } +
-                    if (busy.isNotEmpty()) " · ${busy.size} still downloading on the server" else ""
+                    when {
+                        onSeedbox.isNotEmpty() -> " · ${onSeedbox.size} downloading on the seedbox (${onSeedbox.joinToString { "${it.percent}%" }})"
+                        busy.isNotEmpty() -> " · ${busy.size} still downloading on the server"
+                        else -> ""
+                    }
+                // Something still downloading: look again soon, so it comes to the phone when it's done.
+                if (busy.isNotEmpty() || onSeedbox.isNotEmpty()) soon(c, if (torrents != null) 3 else 10)
             }
             // Books whose details weren't found last time (e.g. no key then).
             Store.all(c).filter { it.ready && !it.lookedUp }.forEach { finish(c, it.id, s, ::note) }
@@ -165,34 +185,149 @@ object Sync {
 
     fun percent(done: Long, of: Long) = if (of <= 0) "" else "${(done * 100 / of).coerceIn(0, 100)}%"
 
-    /** Downloads every file of [f]. */
-    private fun fetch(c: Context, server: Server, f: Found, s: Settings, progress: (Long) -> Unit) {
+    /** Downloads every file of [f]; big ones in several pieces at once (Settings › Download connections). */
+    private fun fetch(c: Context, server: Server, open: () -> Server, f: Found, s: Settings, torrent: String, progress: (Long) -> Unit) {
         val dir = Store.folder(c, f.id)
         val files = f.files.mapIndexed { i, rf ->
             val ext = Scan.ext(rf.path)
             BookFile(rf.path, rf.size, if (f.files.size == 1) "book.$ext" else "%03d.%s".format(i + 1, ext))
         }
         Store.update(c, f.id) { old ->
-            (old ?: Book(id = f.id, remotePath = f.path, remoteIsDir = f.isDir, files = files, title = f.guess.title,
-                author = f.guess.author, series = f.guess.series, seriesNumber = f.guess.number))
-                .copy(files = files, remotePath = f.path, remoteIsDir = f.isDir, status = Status.DOWNLOADING)
+            (old?.takeIf { it.status != Status.SERVER } ?: Book(id = f.id, remotePath = f.path, remoteIsDir = f.isDir, files = files,
+                title = f.guess.title, author = f.guess.author, series = f.guess.series, seriesNumber = f.guess.number))
+                .copy(files = files, remotePath = f.path, remoteIsDir = f.isDir, status = Status.DOWNLOADING, torrent = torrent)
         }
         var before = 0L
         var lastSave = 0L
         for (bf in files) {
-            server.download(bf.remote, bf.size, File(dir, bf.local)) { done ->
+            Server.downloadParallel(server, open, bf.remote, bf.size, File(dir, bf.local), s.connections) { done ->
                 val total = before + done
                 progress(total)
                 if (System.currentTimeMillis() - lastSave > 3000) {
                     lastSave = System.currentTimeMillis()
                     Store.update(c, f.id) { it?.copy(downloaded = total) }
                 }
-                true
             }
             before += bf.size
         }
         f.picture?.let { pic -> runCatching { server.download(pic.path, pic.size, File(dir, "folder-picture.tmp")) { true } } }
         Store.update(c, f.id) { it?.copy(downloaded = before) }
+    }
+
+    /** True when the book at [abs] (a path from /) is the torrent's download, or inside it, or holds it. */
+    fun matches(abs: String, t: Torrent): Boolean {
+        val a = abs.trimEnd('/'); val p = t.path.trimEnd('/')
+        return a == p || a.startsWith("$p/") || p.startsWith("$a/")
+    }
+
+    /** Moves books between "ready" and "still downloading" by what rTorrent says; the rest keep the scan's call. */
+    fun split(found: List<Found>, busy: List<Found>, torrents: List<Torrent>?, abs: (String) -> String): Pair<List<Found>, List<Found>> {
+        if (torrents == null) return found to busy
+        val ready = mutableListOf<Found>(); val wait = mutableListOf<Found>()
+        for (f in found + busy) {
+            val mine = torrents.filter { matches(abs(f.path), it) }
+            when {
+                mine.isEmpty() -> if (f in busy) wait += f else ready += f
+                mine.all { it.complete } -> ready += f
+                else -> wait += f
+            }
+        }
+        return ready to wait
+    }
+
+    /**
+     * Torrents rTorrent is still downloading into the books folder show in the library with their progress.
+     * Returns them; entries for ones that finished (or went away) are taken out.
+     */
+    private fun showOnSeedbox(c: Context, s: Settings, torrents: List<Torrent>, abs: (String) -> String): List<Torrent> {
+        val root = abs(s.booksFolder)
+        val ignored = Store.ignored(c)
+        val loading = torrents.filter { !it.complete && it.path.startsWith("$root/") }
+        val ids = mutableSetOf<String>()
+        for (t in loading) {
+            val rel = s.booksFolder + t.path.removePrefix(root)
+            if (rel in ignored) continue
+            val id = Scan.id(rel); ids += id
+            val g = Names.guess(if (Scan.isAudio(t.name)) t.name.substringBeforeLast('.') else t.name, null)
+            Store.update(c, id) { old ->
+                when {
+                    old == null -> Book(id = id, remotePath = rel, remoteIsDir = true, files = emptyList(), title = g.title, author = g.author,
+                        series = g.series, seriesNumber = g.number, status = Status.SERVER, serverPercent = t.percent, torrent = t.hash)
+                    old.status == Status.SERVER -> old.copy(serverPercent = t.percent, torrent = t.hash)
+                    else -> old
+                }
+            }
+        }
+        Store.all(c).filter { it.status == Status.SERVER && it.id !in ids }.forEach { Store.remove(c, it.id) }
+        return loading
+    }
+
+    /**
+     * The book is on the phone: take its torrent out of rTorrent and delete its files on the server.
+     * A torrent holding several books goes once all of them are on the phone.
+     */
+    private fun cleanUp(c: Context, server: Server, rt: RTorrent?, t: Torrent?, f: Found, found: List<Found>, s: Settings, note: (String) -> Unit) {
+        if (Store.get(c, f.id)?.ready != true) return
+        val keep = setOf(server.absolute(s.folder), server.absolute(s.booksFolder), server.home, "/", "")
+        if (t != null) {
+            val others = found.filter { it.id != f.id && matches(server.absolute(it.path), t) }
+            if (others.any { Store.get(c, it.id)?.ready != true }) { note("clean-up: ${t.name} waits for its other books"); return }
+            if (rt != null) { rt.remove(t.hash); note("clean-up: took ${t.name} out of rTorrent") }
+            if (t.path.trimEnd('/') !in keep) { server.delete(t.path); note("clean-up: deleted ${t.path}") }
+        } else {
+            if (server.absolute(f.path) in keep) return
+            if (f.isDir) server.delete(f.path) else f.files.forEach { server.delete(it.path) }
+            note("clean-up: deleted ${f.path}")
+        }
+        val meta = f.path + ".meta"
+        if (server.exists(meta)) server.delete(meta)
+    }
+
+    /** One more check in [minutes] (a torrent is still downloading). */
+    fun soon(c: Context, minutes: Long) {
+        val req = OneTimeWorkRequestBuilder<SyncWorker>().setInitialDelay(minutes, TimeUnit.MINUTES)
+            .setConstraints(constraints(Settings(c))).build()
+        WorkManager.getInstance(c).enqueueUniqueWork(SOON, ExistingWorkPolicy.REPLACE, req)
+    }
+
+    /**
+     * Sends a magnet link or a .torrent file to the seedbox. Magnet links go to rTorrent directly (or, if it
+     * can't be reached, into the watch folder as a small file rTorrent reads); .torrent files go into the watch
+     * folder. Returns what it did, in words.
+     */
+    fun add(c: Context, magnet: String?, torrent: ByteArray?, fileName: String?, note: (String) -> Unit): String {
+        val s = Settings(c)
+        if (!s.serverSet) throw IllegalStateException("Set up the server in Settings first.")
+        note("connect ${s.user}@${s.host}:${s.port}")
+        val name: String
+        Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
+            val rt = RTorrent.connect(server, s, note)
+            // With a profile, the download goes into its own folder: only rTorrent's control can choose that.
+            val into = if (s.profile.isNotBlank()) server.absolute(s.booksFolder).also { server.mkdirs(it) } else ""
+            if (torrent != null) {
+                name = Magnet.torrentName(torrent) ?: fileName?.removeSuffix(".torrent") ?: "torrent"
+                val sent = into.isNotBlank() && rt != null && runCatching { rt.addTorrent(torrent, into); note("rTorrent: load.raw_start into $into") }
+                    .onFailure { note("rTorrent: load.raw_start failed: ${it.message}") }.isSuccess
+                if (sent) {
+                } else if (s.rtWatch.isNotBlank()) {
+                    val to = "${s.rtWatch}/${Magnet.safeFile(name)}.torrent"
+                    server.upload(torrent, to); note("put $to")
+                } else if (rt != null) { rt.addTorrent(torrent, into); note("rTorrent: load.raw_start") }
+                else throw java.io.IOException("Couldn't find rTorrent's watch folder or control socket. Enter them in Settings › rTorrent.")
+            } else {
+                val uri = magnet ?: throw IllegalArgumentException("No magnet link")
+                name = Magnet.name(uri)
+                val direct = rt?.let { r -> runCatching { r.addMagnet(uri, into); note("rTorrent: load.start magnet${if (into.isBlank()) "" else " into $into"}") }
+                    .onFailure { note("rTorrent: load.start failed: ${it.message}") }.isSuccess } == true
+                if (!direct) {
+                    if (s.rtWatch.isBlank()) throw java.io.IOException("Couldn't reach rTorrent or find its watch folder. Enter them in Settings › rTorrent.")
+                    val to = "${s.rtWatch}/${Magnet.safeFile(name)}.torrent"
+                    server.upload(Magnet.asTorrentFile(uri), to); note("put magnet file $to")
+                }
+            }
+        }
+        soon(c, 2)
+        return name
     }
 
     /** Reads the downloaded files (length, chapters, tags, cover) and looks up the details. */

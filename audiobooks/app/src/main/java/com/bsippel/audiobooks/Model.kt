@@ -29,7 +29,8 @@ data class Chapter(val title: String, val startMs: Long) {
     }
 }
 
-enum class Status { DOWNLOADING, READY }
+/** SERVER: rTorrent is still downloading it to the seedbox; DOWNLOADING: coming to the phone. */
+enum class Status { SERVER, DOWNLOADING, READY }
 
 data class Book(
     /** Stable id from the server path. */
@@ -62,6 +63,10 @@ data class Book(
     val lookedUp: Boolean = false,
     /** True once the user set the series by hand: lookups leave series and number alone. */
     val seriesFixed: Boolean = false,
+    /** rTorrent's progress downloading it to the seedbox, while [status] is SERVER. */
+    val serverPercent: Int = 0,
+    /** The rTorrent torrent it came from ("" if unknown), so deleting it can take the torrent out too. */
+    val torrent: String = "",
 ) {
     val durationMs get() = files.sumOf { it.durationMs }
     val size get() = files.sumOf { it.size }
@@ -109,7 +114,7 @@ data class Book(
         .put("chapters", JSONArray().apply { chapters.forEach { put(it.json()) } })
         .put("status", status.name).put("downloaded", downloaded)
         .put("positionMs", positionMs).put("finished", finished).put("lastPlayed", lastPlayed)
-        .put("added", added).put("lookedUp", lookedUp).put("seriesFixed", seriesFixed)
+        .put("added", added).put("lookedUp", lookedUp).put("seriesFixed", seriesFixed).put("serverPercent", serverPercent).put("torrent", torrent)
 
     companion object {
         fun from(o: JSONObject): Book {
@@ -125,7 +130,7 @@ data class Book(
                 status = runCatching { Status.valueOf(o.optString("status")) }.getOrDefault(Status.DOWNLOADING),
                 downloaded = o.optLong("downloaded"), positionMs = o.optLong("positionMs"), finished = o.optBoolean("finished"),
                 lastPlayed = o.optLong("lastPlayed"), added = o.optLong("added", System.currentTimeMillis()),
-                seriesFixed = o.optBoolean("seriesFixed"),
+                seriesFixed = o.optBoolean("seriesFixed"), serverPercent = o.optInt("serverPercent"), torrent = o.optString("torrent"),
                 lookedUp = o.optBoolean("lookedUp"),
             )
         }

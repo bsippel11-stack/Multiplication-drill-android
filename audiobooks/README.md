@@ -70,3 +70,18 @@ blocks, and turning the phone on each screen.
 - **1.9** (10): the widget's new look: the cover fills its left side edge to edge; author, title and a headphones mark
   on the right with back 15 · play · ahead 15 underneath.
 - **1.10** (11): press and hold **⟳ Sync** to choose how often the server is checked for new books.
+- **2.0** (12):
+  - **rTorrent:** the app talks to rTorrent through the SSH login (its control socket, found in rtorrent.rc, or a
+    python3 relay on the server). Books download to the phone as soon as rTorrent finishes them; ones still
+    downloading on the seedbox show in the library with their percentage, and the app checks again every few minutes
+    until they're done.
+  - **Add downloads:** the **+** button takes a magnet link (one on the clipboard is filled in) or a .torrent file;
+    magnet links and .torrent files opened or shared from other apps work too. .torrent files go in rTorrent's watch folder.
+  - **Clean-up** (Settings, on by default): once a book is on the phone, its torrent comes out of rTorrent and its files
+    are deleted on the server. Delete also takes the torrent out.
+  - **Faster downloads:** big files come down in 4 pieces at once over separate connections (Settings: 1–8), and pick up
+    where they stopped.
+  - **Profiles:** a profile name gives a phone its own folder (downloads/rtorrent/<name>), for sharing one seedbox.
+  - **Invites:** Settings › Make an invite saves the seedbox login in a file locked with a passphrase (AES-256-GCM,
+    PBKDF2), never with the Claude key. A friend's app joins from a link to it (a Synology share link works) or the
+    file, the passphrase and their name.

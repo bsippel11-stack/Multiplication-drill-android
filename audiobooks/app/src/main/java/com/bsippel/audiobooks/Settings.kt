@@ -22,6 +22,24 @@ class Settings(c: Context) {
     var checkMinutes: Int get() = p.getInt("checkMinutes", 15); set(v) = p.edit().putInt("checkMinutes", v).apply()
     var wifiOnly: Boolean get() = p.getBoolean("wifiOnly", true); set(v) = p.edit().putBoolean("wifiOnly", v).apply()
 
+    /**
+     * Whose app this is ("Brett", "Mike"): each profile keeps its books in its own subfolder of [folder], so
+     * people sharing one seedbox don't see each other's downloads in the app. Blank = the whole folder.
+     */
+    var profile: String get() = p.getString("profile", "").orEmpty(); set(v) = p.edit().putString("profile", cleanProfile(v)).apply()
+    /** The folder this app scans and adds downloads to: [folder], or its [profile] subfolder. */
+    val booksFolder get() = folder.trimEnd('/') + if (profile.isBlank()) "" else "/$profile"
+
+    /** Pieces a big file is downloaded in at once, each over its own connection (1 = one at a time). */
+    var connections: Int get() = p.getInt("connections", 4); set(v) = p.edit().putInt("connections", v).apply()
+
+    /** rTorrent's control socket on the server (a path, or host:port); found in rtorrent.rc if blank. */
+    var rtSocket: String get() = p.getString("rtSocket", "").orEmpty(); set(v) = p.edit().putString("rtSocket", clean(v)).apply()
+    /** rTorrent's watch folder: .torrent files put here start downloading. Found in rtorrent.rc if blank. */
+    var rtWatch: String get() = p.getString("rtWatch", "").orEmpty(); set(v) = p.edit().putString("rtWatch", clean(v).trimEnd('/')).apply()
+    /** Once a book is on the phone: take its torrent out of rTorrent and delete its files on the server. */
+    var cleanup: Boolean get() = p.getBoolean("cleanup", true); set(v) = p.edit().putBoolean("cleanup", v).apply()
+
     var speed: Float get() = p.getFloat("speed", 1f); set(v) = p.edit().putFloat("speed", v).apply()
 
     /** Sleep timer length, minutes. */
@@ -40,9 +58,12 @@ class Settings(c: Context) {
     companion object {
         /** Drops spaces, line breaks and invisible characters a paste can bring along at either end. */
         fun clean(v: String) = v.trim { it.isWhitespace() || it == '\u00A0' || it == '\u200B' || it == '\uFEFF' }
+        /** Letters, digits, - and _ only, so it's a safe folder name. */
+        fun cleanProfile(v: String) = v.trim().replace(Regex("""\s+"""), "_").replace(Regex("""[^\w\-]"""), "").take(32)
         const val DEFAULT_FOLDER = "downloads/rtorrent"
         /** Choices for "Check the server for new books". */
         val CHECK_CHOICES = listOf(15, 30, 60, 120, 240, 720, 0)
+        val CONNECTION_CHOICES = listOf(1, 2, 4, 6, 8)
         fun checkLabel(m: Int) = when {
             m == 0 -> "Only when I tap Sync"
             m < 60 -> "Every $m minutes"

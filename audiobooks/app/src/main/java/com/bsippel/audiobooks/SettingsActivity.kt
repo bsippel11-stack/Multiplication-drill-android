@@ -65,12 +65,16 @@ class SettingsActivity : Activity() {
             }
         })
         val folder = field("Download folder on the server", s.folder, hint = Settings.DEFAULT_FOLDER)
+        val profile = field("Profile name (your own folder)", s.profile, hint = "e.g. Brett")
+        page.addView(text("Sharing the seedbox? Give each phone its own profile name. The app then uses only " +
+            "${s.folder.trimEnd('/')}/<name>, so each person sees only their own books. Leave it blank for the whole folder.", 12f, Ui.DIM))
         fun saveServer() {
             val changedHost = host.text.toString().trim() != s.host
             s.host = host.text.toString(); s.port = port.text.toString().toIntOrNull() ?: 22
             s.user = user.text.toString(); s.password = pass.text.toString()
             pass.setText(s.password)
             s.folder = folder.text.toString().ifBlank { Settings.DEFAULT_FOLDER }
+            s.profile = profile.text.toString(); profile.setText(s.profile)
             if (changedHost) s.hostKey = ""
         }
         page.addView(button("Save and test the connection") {
@@ -94,6 +98,38 @@ class SettingsActivity : Activity() {
             text = "Download on Wi-Fi only"; isChecked = s.wifiOnly; setTextColor(Ui.TEXT)
             setOnCheckedChangeListener { _, on -> s.wifiOnly = on; Sync.schedule(this@SettingsActivity) }
         }.margins(t = 10))
+
+        page.addView(text("Download connections", 13f, Ui.DIM).margins(t = 12))
+        page.addView(text("Big files come down in this many pieces at once, which is usually much faster from a seedbox.", 12f, Ui.DIM))
+        val conn = Spinner(this)
+        choices(conn, Settings.CONNECTION_CHOICES.map { if (it == 1) "1 (one at a time)" else "$it at once" })
+        conn.setSelection(Settings.CONNECTION_CHOICES.indexOf(s.connections).coerceAtLeast(0))
+        conn.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) { s.connections = Settings.CONNECTION_CHOICES[pos] }
+            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+        }
+        page.addView(conn)
+
+        heading("rTorrent")
+        page.addView(text("The app talks to rTorrent through your server login: it downloads books as soon as rTorrent finishes " +
+            "them, shows their progress, and adds magnet links and .torrent files. It finds rTorrent by itself; fill these in only if it can't.", 13f, Ui.DIM))
+        val sock = field("Control socket (path, or host:port)", s.rtSocket, hint = "found automatically")
+        val watch = field("Watch folder for .torrent files", s.rtWatch, hint = "found automatically")
+        page.addView(Switch(this).apply {
+            text = "Clean up the server after a book is on the phone"; isChecked = s.cleanup; setTextColor(Ui.TEXT)
+            setOnCheckedChangeListener { _, on -> s.cleanup = on }
+        }.margins(t = 8))
+        page.addView(text("Takes the torrent out of rTorrent and deletes its files on the server (it stops seeding).", 12f, Ui.DIM))
+        page.addView(button("Save and find rTorrent") {
+            s.rtSocket = sock.text.toString(); s.rtWatch = watch.text.toString()
+            Problems.step("Find rTorrent"); findRtorrent()
+        }.margins(t = 12))
+
+        heading("Share with a friend")
+        page.addView(text("Make an invite: your seedbox login in a file locked with a passphrase. Put it on your NAS with a " +
+            "link; a friend's app sets itself up from it with their own profile folder. Your Claude key isn't in it.", 13f, Ui.DIM))
+        page.addView(flatButton("Make an invite") { Invite.make(this, MAKE_INVITE) }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
+        page.addView(flatButton("Join with an invite") { Invite.join(this, null, PICK_INVITE) { build() } }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
 
         heading("Book details (Claude)")
         page.addView(text("With your Claude API key the app searches the web for each new book's series, published date, " +
@@ -147,6 +183,42 @@ class SettingsActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
+    /** Looks for rTorrent on the server and lists what it's downloading. */
+    private fun findRtorrent() {
+        val wait = android.app.ProgressDialog.show(this, null, "Looking for rTorrent…", true)
+        thread {
+            val log = StringBuilder()
+            try {
+                val torrents = Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
+                    log.appendLine("connected")
+                    val rt = RTorrent.connect(server, s) { log.appendLine(it) }
+                        ?: throw java.io.IOException("Couldn't find rTorrent's control socket on the server.")
+                    rt.list()
+                }
+                runOnUiThread {
+                    wait.dismiss()
+                    AlertDialog.Builder(this).setTitle("rTorrent found")
+                        .setMessage("Control: ${s.rtSocket}\nWatch folder: ${s.rtWatch.ifBlank { "(none found)" }}\n\n" +
+                            "${torrents.size} torrents, ${torrents.count { !it.complete }} downloading.\n\n" +
+                            torrents.filter { !it.complete }.take(8).joinToString("\n") { "• ${it.name} · ${it.percent}%" })
+                        .setPositiveButton("OK", null).show()
+                    build()
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    wait.dismiss()
+                    val r = Problems.report("Settings › Find rTorrent", e, extra = log.toString(), likely = Sync.why(e))
+                    Problems.save(this, r)
+                    AlertDialog.Builder(this).setTitle("Couldn't reach rTorrent")
+                        .setMessage("${e.message ?: e.javaClass.simpleName}\n\nLikely why: ${Sync.why(e)}\n\nWithout it, the app still downloads " +
+                            "books once they stop changing for 10 minutes.")
+                        .setPositiveButton("OK", null).setNeutralButton("Copy details") { _, _ -> Problems.copy(this, r) }.show()
+                    build()
+                }
+            }
+        }
+    }
+
     private fun test() {
         val wait = android.app.ProgressDialog.show(this, null, "Connecting to ${s.host}…", true)
         thread {
@@ -154,16 +226,17 @@ class SettingsActivity : Activity() {
             try {
                 log.appendLine("connect ${s.user}@${s.host}:${s.port}, password ${s.password.length} characters")
                 val (books, busy) = Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
-                    log.appendLine("connected; listing ${s.folder}")
-                    val all = server.listAll(s.folder)
+                    log.appendLine("connected; listing ${s.booksFolder}")
+                    if (s.profile.isNotBlank()) server.mkdirs(s.booksFolder)
+                    val all = server.listAll(s.booksFolder)
                     log.appendLine("${all.size} files")
-                    Scan.books(s.folder, all, System.currentTimeMillis() / 1000)
+                    Scan.books(s.booksFolder, all, System.currentTimeMillis() / 1000)
                 }
                 runOnUiThread {
                     wait.dismiss()
                     Sync.schedule(this)
                     AlertDialog.Builder(this).setTitle("Connected")
-                        .setMessage("Found ${books.size} book${if (books.size == 1) "" else "s"} in ${s.folder}" +
+                        .setMessage("Found ${books.size} book${if (books.size == 1) "" else "s"} in ${s.booksFolder}" +
                             (if (busy.isNotEmpty()) " (and ${busy.size} still downloading)" else "") + ".\n\n" +
                             books.take(12).joinToString("\n") { "• " + it.guess.title } + "\n\nDownload them now?")
                         .setPositiveButton("Download") { _, _ -> Sync.now(this) }
@@ -181,5 +254,18 @@ class SettingsActivity : Activity() {
                 }
             }
         }
+    }
+
+    @Deprecated("") override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(req, res, data)
+        val uri = data?.data ?: return
+        if (res != RESULT_OK) return
+        if (req == MAKE_INVITE) Invite.saved(this, uri)
+        if (req == PICK_INVITE) Invite.picked(this, uri, PICK_INVITE) { build() }
+    }
+
+    companion object {
+        private const val MAKE_INVITE = 51
+        private const val PICK_INVITE = 52
     }
 }

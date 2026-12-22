@@ -73,6 +73,9 @@ class SetupActivity : Activity() {
         step("5. Your server", Settings(this).serverSet,
             "The seedbox login (host, username, password). It's kept only on this phone.",
             "Server settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
+        if (!Settings(this).serverSet) page.addView(flatButton("Got an invite? Join with it") {
+            Invite.join(this, null, PICK_INVITE) { build() }
+        }.apply { layoutParams = Ui.wrap() }.margins(t = -4, b = 12))
 
         page.addView(button("Done") {
             getSharedPreferences("settings", 0).edit().putBoolean("setupDone", true).apply()
@@ -111,10 +114,16 @@ class SetupActivity : Activity() {
         runCatching { startActivity(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
     }
 
+    @Deprecated("") override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(req, res, data)
+        if (req == PICK_INVITE && res == RESULT_OK) data?.data?.let { Invite.picked(this, it, PICK_INVITE) { build() } }
+    }
+
     companion object {
         fun notificationsOn(c: Context) = Build.VERSION.SDK_INT < 33 ||
             c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         fun batteryFree(c: Context) = c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName)
+        private const val PICK_INVITE = 52
         fun needed(c: Context) = !c.getSharedPreferences("settings", 0).getBoolean("setupDone", false) ||
             !notificationsOn(c) || !batteryFree(c)
     }

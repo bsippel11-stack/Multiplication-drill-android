@@ -92,4 +92,42 @@ class ServerTest {
     @Test fun aDifferentServerKeyIsRefused() {
         try { open(key = "AAAAdifferentkey").close(); fail() } catch (e: Server.KeyChanged) {}
     }
+
+    /** Big files come down in pieces over several logins at once, and an interrupted one carries on. */
+    @Test fun downloadsInPiecesAndResumes() {
+        val data = ByteArray(3_000_000).also { java.util.Random(7).nextBytes(it) }
+        File(root, "downloads/rtorrent/big.m4b").apply { parentFile!!.mkdirs(); writeBytes(data) }
+        val before = Server.PARALLEL_FROM
+        Server.PARALLEL_FROM = 1_000_000
+        try {
+            val local = File.createTempFile("big", ".m4b").apply { delete() }
+            var logins = 0
+            open().use { first ->
+                var last = 0L
+                Server.downloadParallel(first, { logins++; open() }, "downloads/rtorrent/big.m4b", data.size.toLong(), local, 4) { last = it }
+                assertEquals(data.size.toLong(), last)
+            }
+            assertEquals(3, logins)
+            assertTrue(local.readBytes().contentEquals(data))
+            assertFalse(File(local.path + ".parts").exists())
+
+            // Interrupted: piece 3 got only halfway, the rest of it is still empty on the phone.
+            val q = data.size / 4L
+            val half = 2 * q + q / 2
+            java.io.RandomAccessFile(local, "rw").use { it.seek(half); it.write(ByteArray((3 * q - half).toInt())) }
+            File(local.path + ".parts").writeText("0 $q $q\n$q ${2 * q} ${2 * q}\n${2 * q} $half ${3 * q}\n${3 * q} ${data.size} ${data.size}")
+            open().use { first -> Server.downloadParallel(first, { open() }, "downloads/rtorrent/big.m4b", data.size.toLong(), local, 4) {} }
+            assertTrue(local.readBytes().contentEquals(data))
+            local.delete()
+        } finally { Server.PARALLEL_FROM = before }
+    }
+
+    @Test fun uploadsIntoNewFolders() {
+        open().use { s ->
+            s.mkdirs("watch/rtorrent")
+            s.upload("d4:infod4:name1:xee".toByteArray(), "watch/rtorrent/a.torrent")
+        }
+        assertEquals("d4:infod4:name1:xee", File(root, "watch/rtorrent/a.torrent").readText())
+        assertFalse(File(root, "watch/rtorrent/a.torrent.part").exists())
+    }
 }

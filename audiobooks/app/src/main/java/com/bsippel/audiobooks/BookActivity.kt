@@ -57,7 +57,11 @@ class BookActivity : Activity() {
         if (b.seriesLine.isNotBlank()) page.addView(text(b.seriesLine, 15f, Ui.ACCENT).apply { gravity = Gravity.CENTER }.margins(t = 4))
 
         val buttons = row().apply { gravity = Gravity.CENTER }
-        val listenLabel = if (!b.ready) "Downloading ${Sync.percent(b.downloaded, b.size)}" else "▶  Listen"
+        val listenLabel = when {
+            b.status == Status.SERVER -> "On the seedbox ${b.serverPercent}%"
+            !b.ready -> "Downloading ${Sync.percent(b.downloaded, b.size)}"
+            else -> "▶  Listen"
+        }
         buttons.addView(button(listenLabel) {
             if (!b.ready) return@button
             Problems.step("Listen")
@@ -133,6 +137,14 @@ class BookActivity : Activity() {
                 val s = Settings(this)
                 Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
                     log.appendLine("connected")
+                    // Take its torrent out of rTorrent first, so rTorrent doesn't complain about missing files.
+                    runCatching {
+                        RTorrent.connect(server, s) { log.appendLine(it) }?.let { rt ->
+                            val abs = server.absolute(b.remotePath)
+                            val t = rt.list().firstOrNull { it.hash == b.torrent || Sync.matches(abs, it) }
+                            if (t != null) { rt.remove(t.hash); log.appendLine("took ${t.name} out of rTorrent") }
+                        }
+                    }.onFailure { log.appendLine("rTorrent: ${it.message}") }
                     if (b.remoteIsDir) server.delete(b.remotePath)
                     else b.files.forEach { server.delete(it.remote) }
                     log.appendLine("deleted ${b.remotePath}")
