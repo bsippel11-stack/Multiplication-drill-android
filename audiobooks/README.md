@@ -52,3 +52,6 @@ blocks, and turning the phone on each screen.
 ## Versions
 
 - **1.0** (1): first version.
+- **1.1** (2): a refused login no longer retries the same password until the server hangs up ("Too many authentication
+  failures"); it tries once and says the username or password was refused. Pasted passwords lose stray spaces;
+  Settings has Show password.

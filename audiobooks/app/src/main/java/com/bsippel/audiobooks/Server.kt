@@ -97,14 +97,8 @@ class Server private constructor(private val session: Session, private val sftp:
             s.setPassword(password)
             s.setConfig("StrictHostKeyChecking", "yes")
             s.setConfig("PreferredAuthentications", "password,keyboard-interactive")
-            s.userInfo = object : UserInfo {
-                override fun getPassphrase(): String? = null
-                override fun getPassword(): String = password
-                override fun promptPassword(message: String?) = true
-                override fun promptPassphrase(message: String?) = false
-                override fun promptYesNo(message: String?) = false
-                override fun showMessage(message: String?) {}
-            }
+            // No UserInfo: JSch then tries the password once. With one, it re-asked for the same password after a
+            // refusal until the server hung up ("Too many authentication failures", v1.0).
             s.serverAliveInterval = 15_000
             try {
                 s.connect(timeoutMs)

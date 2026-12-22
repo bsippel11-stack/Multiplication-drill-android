@@ -153,7 +153,9 @@ object Sync {
         val m = generateSequence(e) { it.cause }.joinToString(" ") { it.message.orEmpty() }
         return when {
             e is Server.KeyChanged -> "The server answered with a different identity than the first time."
-            "Auth fail" in m || "Auth cancel" in m -> "The server refused the username or password (Settings › Server)."
+            "Auth fail" in m || "Auth cancel" in m || "authentication failures" in m ->
+                "The server refused the username or password (Settings › Server). Check them against the Connect page " +
+                    "(the username is case-sensitive; tap Show password to check for a typo)."
             "UnknownHost" in m || e is java.net.UnknownHostException -> "No internet, or the server's name is wrong (Settings › Server)."
             "timeout" in m.lowercase() -> "The server didn't answer in time: no internet, or the server is down."
             "No such file" in m -> "The server folder in Settings doesn't exist (it's usually downloads/rtorrent)."

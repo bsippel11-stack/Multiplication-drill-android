@@ -9,7 +9,7 @@ class Settings(c: Context) {
     var host: String get() = p.getString("host", "").orEmpty(); set(v) = p.edit().putString("host", v.trim()).apply()
     var port: Int get() = p.getInt("port", 22); set(v) = p.edit().putInt("port", v).apply()
     var user: String get() = p.getString("user", "").orEmpty(); set(v) = p.edit().putString("user", v.trim()).apply()
-    var password: String get() = p.getString("password", "").orEmpty(); set(v) = p.edit().putString("password", v).apply()
+    var password: String get() = p.getString("password", "").orEmpty(); set(v) = p.edit().putString("password", clean(v)).apply()
     /** The server folder the books download into. */
     var folder: String get() = p.getString("folder", DEFAULT_FOLDER).orEmpty(); set(v) = p.edit().putString("folder", v.trim().trimEnd('/')).apply()
     /** The server's key, saved the first time; a different one later means it isn't your server. */
@@ -38,6 +38,8 @@ class Settings(c: Context) {
     val serverSet get() = host.isNotBlank() && user.isNotBlank() && password.isNotBlank()
 
     companion object {
+        /** Drops spaces, line breaks and invisible characters a paste can bring along at either end. */
+        fun clean(v: String) = v.trim { it.isWhitespace() || it == '\u00A0' || it == '\u200B' || it == '\uFEFF' }
         const val DEFAULT_FOLDER = "downloads/rtorrent"
         /** Choices for "Check the server for new books". */
         val CHECK_CHOICES = listOf(15, 30, 60, 120, 240, 720, 0)

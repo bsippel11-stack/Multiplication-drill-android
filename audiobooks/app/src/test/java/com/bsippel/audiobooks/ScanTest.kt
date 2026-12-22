@@ -79,3 +79,10 @@ class ScanTest {
         assertFalse(Names.looksLikePerson("The Sovereign-Verse Universe"))
     }
 }
+
+class SettingsTest {
+    @org.junit.Test fun pastedPasswordLosesStraySpaces() {
+        org.junit.Assert.assertEquals("pa ss", Settings.clean(" pa ss \n"))
+        org.junit.Assert.assertEquals("abc", Settings.clean("\u200Babc\u00A0"))
+    }
+}

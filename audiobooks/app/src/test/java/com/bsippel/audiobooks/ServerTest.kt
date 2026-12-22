@@ -37,6 +37,8 @@ class ServerTest {
             keyPairProvider = SimpleGeneratorHostKeyProvider(keyFile.toPath())
             setPasswordAuthenticator { u, p, _ -> u == "brett" && p == "secret" }
             subsystemFactories = listOf(SftpSubsystemFactory())
+            // Like the seedbox: it hangs up after a few wrong tries ("Too many authentication failures").
+            org.apache.sshd.core.CoreModuleProperties.MAX_AUTH_REQUESTS.set(this, 3)
             fileSystemFactory = VirtualFileSystemFactory(root.toPath())
             start()
         }
@@ -81,8 +83,9 @@ class ServerTest {
 
     @Test fun wrongPasswordIsRefused() {
         try { open(password = "nope").close(); fail() } catch (e: com.jcraft.jsch.JSchException) {
-            assertTrue(e.message, e.message!!.contains("Auth"))
-            assertEquals("The server refused the username or password (Settings › Server).", Sync.why(e))
+            // One try, then a plain answer (not "Too many authentication failures" from retrying).
+            assertTrue(e.message, e.message.orEmpty().startsWith("Auth ") && "Too many" !in e.message.orEmpty())
+            assertTrue(Sync.why(e).startsWith("The server refused the username or password"))
         }
     }
 

@@ -57,11 +57,19 @@ class SettingsActivity : Activity() {
         val port = field("SSH port", s.port.toString(), InputType.TYPE_CLASS_NUMBER)
         val user = field("Username", s.user, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
         val pass = field("Password", s.password, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        page.addView(Switch(this).apply {
+            text = "Show password"; setTextColor(Ui.DIM)
+            setOnCheckedChangeListener { _, on ->
+                pass.inputType = InputType.TYPE_CLASS_TEXT or if (on) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
+                pass.setSelection(pass.text.length)
+            }
+        })
         val folder = field("Download folder on the server", s.folder, hint = Settings.DEFAULT_FOLDER)
         fun saveServer() {
             val changedHost = host.text.toString().trim() != s.host
             s.host = host.text.toString(); s.port = port.text.toString().toIntOrNull() ?: 22
             s.user = user.text.toString(); s.password = pass.text.toString()
+            pass.setText(s.password)
             s.folder = folder.text.toString().ifBlank { Settings.DEFAULT_FOLDER }
             if (changedHost) s.hostKey = ""
         }
