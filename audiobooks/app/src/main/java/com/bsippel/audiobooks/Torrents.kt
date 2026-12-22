@@ -103,11 +103,17 @@ object XmlRpc {
  * rTorrent on the seedbox, reached through the app's SSH login: its control socket (a Unix socket or a local
  * port, read from rtorrent.rc), or, if the server doesn't pass those through, a tiny python3 relay run on the server.
  */
-class RTorrent(private val server: Server, val where: String, private val note: (String) -> Unit) {
+class RTorrent(private val server: Server?, val where: String, private val note: (String) -> Unit,
+               private val webUser: String = "", private val webPassword: String = "") {
 
     private var useRelay = false
 
+    /** Ultra.cc and others offer rTorrent's control at a web address (https://you.server/RPC2), behind a login. */
+    val isWeb get() = where.startsWith("http://") || where.startsWith("https://")
+
     fun call(method: String, vararg args: Any?): Any? {
+        if (isWeb) return XmlRpc.parse(XmlRpc.body(web(XmlRpc.request(method, *args))))
+        server ?: throw IllegalStateException("No server login")
         val req = XmlRpc.scgi(XmlRpc.request(method, *args))
         val answer = if (useRelay) relay(req) else try { direct(req) } catch (e: Exception) {
             note("rTorrent: direct socket refused (${e.message}); trying the relay")
@@ -117,12 +123,34 @@ class RTorrent(private val server: Server, val where: String, private val note: 
         return XmlRpc.parse(XmlRpc.body(answer))
     }
 
+    private fun web(body: String): ByteArray {
+        val c = java.net.URL(where).openConnection() as java.net.HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true
+        c.connectTimeout = 15_000; c.readTimeout = 30_000
+        c.setRequestProperty("Content-Type", "text/xml")
+        c.setRequestProperty("User-Agent", "Audiobooks")
+        if (webUser.isNotBlank()) c.setRequestProperty("Authorization", "Basic " +
+            Base64.getEncoder().encodeToString("$webUser:$webPassword".toByteArray(Charsets.UTF_8)))
+        try {
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            if (code == 401 || code == 403) throw WebLoginRefused(code)
+            if (code != 200) throw java.io.IOException("rTorrent's web address answered HTTP $code")
+            return c.inputStream.use { it.readBytes() }
+        } finally { c.disconnect() }
+    }
+
+    class WebLoginRefused(code: Int) : java.io.IOException("rTorrent's web address refused the login (HTTP $code). Enter the " +
+        "ruTorrent username and password from your seedbox's control panel in Settings › rTorrent.")
+
     private fun direct(req: ByteArray): ByteArray {
+        val server = server!!
         val (host, port) = tcp(where) ?: return server.socketCall(where, req)
         return server.tcpCall(host, port, req)
     }
 
     private fun relay(req: ByteArray): ByteArray {
+        val server = server!!
         val tcp = tcp(where)
         val connect = if (tcp != null) "s=socket.create_connection((${py(tcp.first)},${tcp.second}))"
             else "s=socket.socket(socket.AF_UNIX);s.connect(${py(where)})"
@@ -207,8 +235,14 @@ class RTorrent(private val server: Server, val where: String, private val note: 
             return socket to watch
         }
 
+        /** Ultra.cc's rTorrent web address for a login: user bsippel11 on lw903.usbx.me → https://bsippel11.lw903.usbx.me/RPC2. */
+        fun ultraRpc(host: String, user: String): String? =
+            if (host.trim().lowercase().endsWith(".usbx.me") && user.isNotBlank()) "https://${user.trim()}.${host.trim().lowercase()}/RPC2" else null
+
         /** Finds rTorrent through [server] (Settings can also name it by hand) and remembers where. */
         fun connect(server: Server, s: Settings, note: (String) -> Unit): RTorrent? {
+            // Ultra.cc: its web address is the simplest way in.
+            if (s.rtSocket.isBlank()) ultraRpc(s.host, s.user)?.let { s.rtSocket = it; note("rTorrent: using Ultra.cc's web address $it") }
             if (s.rtSocket.isBlank() || s.rtWatch.isBlank()) {
                 val out = runCatching { server.exec(LOOK) }.getOrElse { note("rTorrent: couldn't look on the server: ${it.message}"); "" }
                 val (sock, watch) = discover(out)
@@ -217,7 +251,11 @@ class RTorrent(private val server: Server, val where: String, private val note: 
                 if (s.rtWatch.isBlank() && watch.isNotBlank()) s.rtWatch = watch
             }
             if (s.rtSocket.isBlank()) { note("rTorrent: no control socket found"); return null }
-            return RTorrent(server, s.rtSocket, note)
+            val user = s.rtUser.ifBlank { s.user }
+            val pass = s.rtPassword.ifBlank { s.password }
+            if (s.rtSocket.startsWith("http")) note("rTorrent: web login $user, password ${pass.length} characters" +
+                if (s.rtPassword.isBlank()) " (the server password)" else "")
+            return RTorrent(server, s.rtSocket, note, user, pass)
         }
     }
 }

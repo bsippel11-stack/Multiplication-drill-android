@@ -86,3 +86,4 @@ blocks, and turning the phone on each screen.
     PBKDF2), never with the Claude key. A friend's app joins from a link to it (a Synology share link works) or the
     file, the passphrase and their name.
 - **2.1** (13): lock screen and notification controls are back 15 s · play/pause · ahead 15 s.
+- **2.2** (14): rTorrent through its RPC web address (Ultra.cc: https://you.server.usbx.me/RPC2, filled in by itself) with the ruTorrent login; a refused login says so in the library status line.

@@ -45,6 +45,7 @@ object Invite {
     fun contents(s: Settings): JSONObject = JSONObject()
         .put("host", s.host).put("port", s.port).put("user", s.user).put("password", s.password)
         .put("folder", s.folder).put("hostKey", s.hostKey).put("rtSocket", s.rtSocket).put("rtWatch", s.rtWatch)
+        .put("rtUser", s.rtUser).put("rtPassword", s.rtPassword)
         .put("connections", s.connections)
 
     private fun key(pass: String, salt: ByteArray): SecretKeySpec {
@@ -88,6 +89,7 @@ object Invite {
         s.folder = o.optString("folder").ifBlank { Settings.DEFAULT_FOLDER }
         s.hostKey = o.optString("hostKey")
         s.rtSocket = o.optString("rtSocket"); s.rtWatch = o.optString("rtWatch")
+        s.rtUser = o.optString("rtUser"); s.rtPassword = o.optString("rtPassword")
         s.connections = o.optInt("connections", 4)
         s.profile = profile
     }

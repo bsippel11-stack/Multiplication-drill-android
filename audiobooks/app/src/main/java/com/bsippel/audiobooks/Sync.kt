@@ -115,7 +115,11 @@ object Sync {
                 val (scanFound, scanBusy) = Scan.books(s.booksFolder, all, System.currentTimeMillis() / 1000)
                 // rTorrent says exactly which downloads are finished; without it, "no change for 10 minutes" decides.
                 val rt = runCatching { RTorrent.connect(server, s, ::note) }.getOrNull()
-                val torrents = rt?.let { r -> runCatching { r.list() }.onFailure { note("rTorrent: couldn't list torrents: ${it.message}") }.getOrNull() }
+                var rtProblem = ""
+                val torrents = rt?.let { r -> runCatching { r.list() }.onFailure {
+                    note("rTorrent: couldn't list torrents: ${it.message}")
+                    rtProblem = if (it is RTorrent.WebLoginRefused) " · rTorrent refused the login (Settings › rTorrent)" else " · couldn't reach rTorrent"
+                }.getOrNull() }
                 if (torrents != null) note("rTorrent: ${torrents.size} torrents, ${torrents.count { !it.complete }} still downloading")
                 val (found, busy) = split(scanFound, scanBusy, torrents, server::absolute)
                 note("${found.size} books, ${busy.size} still downloading: ${busy.joinToString { Scan.name(it.path) }}")
@@ -145,7 +149,7 @@ object Sync {
                         onSeedbox.isNotEmpty() -> " · ${onSeedbox.size} downloading on the seedbox (${onSeedbox.joinToString { "${it.percent}%" }})"
                         busy.isNotEmpty() -> " · ${busy.size} still downloading on the server"
                         else -> ""
-                    }
+                    } + rtProblem
                 // Something still downloading: look again soon, so it comes to the phone when it's done.
                 if (busy.isNotEmpty() || onSeedbox.isNotEmpty()) soon(c, if (torrents != null) 3 else 10)
             }

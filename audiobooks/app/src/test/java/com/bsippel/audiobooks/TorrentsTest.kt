@@ -103,4 +103,41 @@ class TorrentsTest {
         assertEquals("Brett_S", Settings.cleanProfile(" Brett S. "))
         assertEquals("", Settings.cleanProfile("../"))
     }
+
+    /** Ultra.cc: rTorrent's control at https://user.server.usbx.me/RPC2, behind the ruTorrent login. */
+    @Test fun talksToTheRpcWebAddress() {
+        assertEquals("https://bsippel11.lw903.usbx.me/RPC2", RTorrent.ultraRpc("lw903.usbx.me", "bsippel11"))
+        assertEquals(null, RTorrent.ultraRpc("example.com", "x"))
+        val srv = java.net.ServerSocket(0)
+        val auths = mutableListOf<String>()
+        val bodies = mutableListOf<String>()
+        kotlin.concurrent.thread(isDaemon = true) {
+            repeat(2) {
+                val sock = runCatching { srv.accept() }.getOrNull() ?: return@thread
+                sock.use { s ->
+                    val ins = s.getInputStream()
+                    val head = StringBuilder()
+                    while (!head.endsWith("\r\n\r\n")) head.append(ins.read().toChar())
+                    val len = Regex("(?i)content-length: (\\d+)").find(head)!!.groupValues[1].toInt()
+                    bodies += String(ByteArray(len).also { b -> var r = 0; while (r < len) r += ins.read(b, r, len - r) })
+                    val auth = Regex("(?i)authorization: Basic (\\S+)").find(head)?.groupValues?.get(1).orEmpty()
+                    auths += String(java.util.Base64.getDecoder().decode(auth))
+                    val ok = auths.last() == "bsippel11:rt-pass"
+                    val xml = String(listAnswer).substringAfter("\r\n\r\n").toByteArray()
+                    s.getOutputStream().write((if (ok) "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: ${xml.size}\r\n\r\n"
+                        else "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n").toByteArray() + if (ok) xml else ByteArray(0))
+                }
+            }
+        }
+        val url = "http://127.0.0.1:${srv.localPort}/RPC2"
+        val list = RTorrent(null, url, {}, "bsippel11", "rt-pass").list()
+        assertEquals(2, list.size)
+        assertEquals("/home/brett/downloads/rtorrent/The War Game 5", list[0].path)
+        assertEquals("/home/brett/downloads/rtorrent/Homecoming & More.m4b", list[1].path)
+        assertTrue(bodies[0].contains("<methodName>d.multicall2</methodName>"))
+        try { RTorrent(null, url, {}, "bsippel11", "wrong").list(); fail() } catch (e: RTorrent.WebLoginRefused) {
+            assertTrue(e.message!!.contains("ruTorrent username and password"))
+        }
+        srv.close()
+    }
 }

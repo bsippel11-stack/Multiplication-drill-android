@@ -113,7 +113,12 @@ class SettingsActivity : Activity() {
         heading("rTorrent")
         page.addView(text("The app talks to rTorrent through your server login: it downloads books as soon as rTorrent finishes " +
             "them, shows their progress, and adds magnet links and .torrent files. It finds rTorrent by itself; fill these in only if it can't.", 13f, Ui.DIM))
-        val sock = field("Control socket (path, or host:port)", s.rtSocket, hint = "found automatically")
+        val sock = field("Control (RPC web address, socket path, or host:port)", s.rtSocket, hint = "found automatically")
+        val rtUser = field("RPC / ruTorrent username", s.rtUser, hint = "same as the server's")
+        val rtPass = field("RPC / ruTorrent password", s.rtPassword,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, hint = "same as the server's")
+        page.addView(text("On Ultra.cc these are on the control panel under ruTorrent: the RPC address " +
+            "(https://you.server.usbx.me/RPC2) and its username and password.", 12f, Ui.DIM))
         val watch = field("Watch folder for .torrent files", s.rtWatch, hint = "found automatically")
         page.addView(Switch(this).apply {
             text = "Clean up the server after a book is on the phone"; isChecked = s.cleanup; setTextColor(Ui.TEXT)
@@ -122,6 +127,7 @@ class SettingsActivity : Activity() {
         page.addView(text("Takes the torrent out of rTorrent and deletes its files on the server (it stops seeding).", 12f, Ui.DIM))
         page.addView(button("Save and find rTorrent") {
             s.rtSocket = sock.text.toString(); s.rtWatch = watch.text.toString()
+            s.rtUser = rtUser.text.toString(); s.rtPassword = rtPass.text.toString()
             Problems.step("Find rTorrent"); findRtorrent()
         }.margins(t = 12))
 

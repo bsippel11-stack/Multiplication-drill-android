@@ -35,6 +35,9 @@ class Settings(c: Context) {
 
     /** rTorrent's control socket on the server (a path, or host:port); found in rtorrent.rc if blank. */
     var rtSocket: String get() = p.getString("rtSocket", "").orEmpty(); set(v) = p.edit().putString("rtSocket", clean(v)).apply()
+    /** Login for rTorrent's web address (ruTorrent's); blank = the server's username / password. */
+    var rtUser: String get() = p.getString("rtUser", "").orEmpty(); set(v) = p.edit().putString("rtUser", clean(v)).apply()
+    var rtPassword: String get() = p.getString("rtPassword", "").orEmpty(); set(v) = p.edit().putString("rtPassword", clean(v)).apply()
     /** rTorrent's watch folder: .torrent files put here start downloading. Found in rtorrent.rc if blank. */
     var rtWatch: String get() = p.getString("rtWatch", "").orEmpty(); set(v) = p.edit().putString("rtWatch", clean(v).trimEnd('/')).apply()
     /** Once a book is on the phone: take its torrent out of rTorrent and delete its files on the server. */
