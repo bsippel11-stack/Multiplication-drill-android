@@ -93,3 +93,4 @@ blocks, and turning the phone on each screen.
 - **2.5** (17): a phone set up from an invite never shows the login: Settings says "Set up from an invite" (name and
   Remove this setup only), no Make an invite, and status lines and problem reports blank out the address, usernames
   and passwords. App data isn't included in phone backups.
+- **2.6** (18): the lock screen 15-second buttons are the app's own custom buttons (2.1's seek buttons didn't show on Samsung).

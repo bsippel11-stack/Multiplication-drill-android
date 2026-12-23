@@ -132,5 +132,7 @@ class ScreenshotTest {
         org.junit.Assert.assertTrue(c.contains(androidx.media3.common.Player.COMMAND_PLAY_PAUSE))
         org.junit.Assert.assertEquals(listOf(androidx.media3.session.CommandButton.SLOT_BACK, androidx.media3.session.CommandButton.SLOT_FORWARD),
             LOCK_SCREEN_BUTTONS.map { it.slots.get(0) })
+        // Custom commands (the lock screen shows those), handled by the service.
+        org.junit.Assert.assertEquals(listOf("audiobooks.BACK_15", "audiobooks.AHEAD_15"), LOCK_SCREEN_BUTTONS.map { it.sessionCommand?.customAction })
     }
 }

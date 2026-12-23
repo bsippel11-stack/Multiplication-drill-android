@@ -28,13 +28,17 @@ import java.time.LocalTime
  * every few seconds and on pause, runs the sleep timer, and keeps the home-screen widget up to date.
  * The app's screens talk to it directly through [live].
  */
+/** The app's own lock-screen commands: Android only puts custom buttons beside play/pause (v2.1's seek buttons didn't show). */
+val BACK_15 = androidx.media3.session.SessionCommand("audiobooks.BACK_15", android.os.Bundle.EMPTY)
+val AHEAD_15 = androidx.media3.session.SessionCommand("audiobooks.AHEAD_15", android.os.Bundle.EMPTY)
+
 /** The buttons beside play/pause on the lock screen and in the notification. */
 val LOCK_SCREEN_BUTTONS: List<androidx.media3.session.CommandButton> = listOf(
     androidx.media3.session.CommandButton.Builder(androidx.media3.session.CommandButton.ICON_SKIP_BACK_15)
-        .setPlayerCommand(androidx.media3.common.Player.COMMAND_SEEK_BACK).setDisplayName("Back 15 seconds")
+        .setSessionCommand(BACK_15).setDisplayName("Back 15 seconds")
         .setSlots(androidx.media3.session.CommandButton.SLOT_BACK).build(),
     androidx.media3.session.CommandButton.Builder(androidx.media3.session.CommandButton.ICON_SKIP_FORWARD_15)
-        .setPlayerCommand(androidx.media3.common.Player.COMMAND_SEEK_FORWARD).setDisplayName("Ahead 15 seconds")
+        .setSessionCommand(AHEAD_15).setDisplayName("Ahead 15 seconds")
         .setSlots(androidx.media3.session.CommandButton.SLOT_FORWARD).build(),
 )
 
@@ -106,8 +110,21 @@ class PlayerService : MediaSessionService() {
                 override fun onConnect(s: MediaSession, c: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
                     MediaSession.ConnectionResult.AcceptedResultBuilder(s)
                         .setAvailablePlayerCommands(lockScreenCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS))
+                        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                            .add(BACK_15).add(AHEAD_15).build())
                         .setMediaButtonPreferences(LOCK_SCREEN_BUTTONS)
                         .build()
+
+                override fun onCustomCommand(s: MediaSession, c: MediaSession.ControllerInfo, cmd: androidx.media3.session.SessionCommand,
+                                             args: android.os.Bundle): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
+                    when (cmd.customAction) {
+                        BACK_15.customAction -> skip(-SKIP_MS)
+                        AHEAD_15.customAction -> skip(SKIP_MS)
+                        else -> return super.onCustomCommand(s, c, cmd, args)
+                    }
+                    return com.google.common.util.concurrent.Futures.immediateFuture(
+                        androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
+                }
             })
             .build().also { addSession(it) }
         // Picks up where you were (paused) so the widget and play button work straight away.
