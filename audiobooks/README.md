@@ -94,3 +94,7 @@ blocks, and turning the phone on each screen.
   Remove this setup only), no Make an invite, and status lines and problem reports blank out the address, usernames
   and passwords. App data isn't included in phone backups.
 - **2.6** (18): the lock screen 15-second buttons are the app's own custom buttons (2.1's seek buttons didn't show on Samsung).
+- **2.7** (19): Android Auto. The player service is a media library (Continue / Series / All books, grids of covers
+  with progress), plays a tapped book from your saved place, "play <title>" by voice, resumes the last book, and the
+  15-second buttons show in the car. Covers reach Auto through a read-only `CoverProvider`. Sideloaded: turn on
+  Unknown sources in Android Auto's developer settings.

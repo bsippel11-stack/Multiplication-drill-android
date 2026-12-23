@@ -87,8 +87,15 @@
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <!-- Android Auto: the app shows up in the car as an audio app. -->
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+        <!-- Covers for Android Auto (read-only, pictures only). -->
+        <provider android:name=".CoverProvider" android:authorities="${applicationId}.covers" android:exported="true" />
 
         <!-- WorkManager's downloads run as a foreground "data sync" job with the screen off. -->
         <service

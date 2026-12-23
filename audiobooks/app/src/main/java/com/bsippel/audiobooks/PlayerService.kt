@@ -19,7 +19,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 import java.time.LocalTime
 
@@ -49,11 +54,11 @@ fun lockScreenCommands(all: androidx.media3.common.Player.Commands): androidx.me
         androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT, androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
     ).build()
 
-class PlayerService : MediaSessionService() {
+class PlayerService : MediaLibraryService() {
 
     lateinit var player: ExoPlayer
         private set
-    private var session: MediaSession? = null
+    private var session: MediaLibrarySession? = null
     private val main = Handler(Looper.getMainLooper())
     val timer = SleepTimer()
     private val flip = FlipDetector()
@@ -103,14 +108,12 @@ class PlayerService : MediaSessionService() {
         player.setPlaybackSpeed(Settings(this).speed)
         val open = PendingIntent.getActivity(this, 1, Intent(this, PlayerActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, player).setSessionActivity(open)
-            .setMediaButtonPreferences(LOCK_SCREEN_BUTTONS)
-            .setCallback(object : MediaSession.Callback {
+        session = MediaLibrarySession.Builder(this, player, object : MediaLibrarySession.Callback {
                 // Lock screen and notification: back 15 s · play/pause · ahead 15 s (no previous/next track).
                 override fun onConnect(s: MediaSession, c: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
                     MediaSession.ConnectionResult.AcceptedResultBuilder(s)
                         .setAvailablePlayerCommands(lockScreenCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS))
-                        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                             .add(BACK_15).add(AHEAD_15).build())
                         .setMediaButtonPreferences(LOCK_SCREEN_BUTTONS)
                         .build()
@@ -125,7 +128,55 @@ class PlayerService : MediaSessionService() {
                     return com.google.common.util.concurrent.Futures.immediateFuture(
                         androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
                 }
-            })
+
+                // ---- Android Auto: browse the library and play a book ----
+                override fun onGetLibraryRoot(s: MediaLibrarySession, c: MediaSession.ControllerInfo, p: LibraryParams?) =
+                    Futures.immediateFuture(LibraryResult.ofItem(CarLibrary.root(), p))
+
+                override fun onGetChildren(s: MediaLibrarySession, c: MediaSession.ControllerInfo, parent: String, page: Int, size: Int,
+                                           p: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+                    Problems.step("Car: browse $parent")
+                    val all = CarLibrary.children(parent, Store.all(this@PlayerService), Settings(this@PlayerService).current) { CoverProvider.uri(this@PlayerService, it) }
+                        ?: return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                    return Futures.immediateFuture(LibraryResult.ofItemList(paged(all, page, size), p))
+                }
+
+                override fun onGetItem(s: MediaLibrarySession, c: MediaSession.ControllerInfo, id: String): ListenableFuture<LibraryResult<MediaItem>> {
+                    val b = CarLibrary.bookId(id)?.let { Store.get(this@PlayerService, it) }
+                        ?: return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                    return Futures.immediateFuture(LibraryResult.ofItem(CarLibrary.book(b, CoverProvider.uri(this@PlayerService, b)), null))
+                }
+
+                override fun onSearch(s: MediaLibrarySession, c: MediaSession.ControllerInfo, q: String, p: LibraryParams?): ListenableFuture<LibraryResult<Void>> {
+                    s.notifySearchResultChanged(c, q, CarLibrary.search(q, Store.all(this@PlayerService)).size, p)
+                    return Futures.immediateFuture(LibraryResult.ofVoid())
+                }
+
+                override fun onGetSearchResult(s: MediaLibrarySession, c: MediaSession.ControllerInfo, q: String, page: Int, size: Int,
+                                               p: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
+                    Futures.immediateFuture(LibraryResult.ofItemList(paged(CarLibrary.search(q, Store.all(this@PlayerService))
+                        .map { CarLibrary.book(it, CoverProvider.uri(this@PlayerService, it)) }, page, size), p))
+
+                /** A book tapped in the car (or "play <title>" by voice): load it at your saved place. */
+                override fun onSetMediaItems(s: MediaSession, c: MediaSession.ControllerInfo, items: MutableList<MediaItem>, index: Int,
+                                             pos: Long): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val first = items.getOrNull(index.coerceAtLeast(0)) ?: items.firstOrNull()
+                    val b = first?.mediaId?.let { CarLibrary.bookId(it) }?.let { Store.get(this@PlayerService, it) }
+                        ?: first?.requestMetadata?.searchQuery?.let { CarLibrary.search(it, Store.all(this@PlayerService)).firstOrNull() }
+                        ?: (if (first?.requestMetadata?.searchQuery != null) book ?: lastBook() else null)
+                    if (b == null || !b.ready) return super.onSetMediaItems(s, c, items, index, pos)
+                    Problems.step("Car: play \"${b.title}\"")
+                    return Futures.immediateFuture(queueFor(b))
+                }
+
+                /** The car's play button with nothing loaded yet: the book you were listening to. */
+                override fun onPlaybackResumption(s: MediaSession, c: MediaSession.ControllerInfo): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val b = book ?: lastBook()
+                        ?: return Futures.immediateFailedFuture(UnsupportedOperationException("No book to resume"))
+                    return Futures.immediateFuture(queueFor(b))
+                }
+            }).setSessionActivity(open)
+            .setMediaButtonPreferences(LOCK_SCREEN_BUTTONS)
             .build().also { addSession(it) }
         // Picks up where you were (paused) so the widget and play button work straight away.
         Settings(this).current.takeIf { it.isNotBlank() }?.let { Store.get(this, it) }?.takeIf { it.ready }?.let { load(it, play = false) }
@@ -134,7 +185,43 @@ class PlayerService : MediaSessionService() {
     override fun onBind(intent: Intent?): IBinder? =
         if (intent?.action == LOCAL) Local() else super.onBind(intent)
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
+
+    private fun lastBook(): Book? = Settings(this).current.takeIf { it.isNotBlank() }?.let { Store.get(this, it) }?.takeIf { it.ready }
+
+    private fun <T> paged(all: List<T>, page: Int, size: Int): ImmutableList<T> {
+        if (size <= 0 || size == Int.MAX_VALUE) return ImmutableList.copyOf(all)
+        val from = (page.toLong() * size).coerceAtMost(all.size.toLong()).toInt()
+        return ImmutableList.copyOf(all.subList(from, (from + size).coerceAtMost(all.size)))
+    }
+
+    /** [b]'s files as the player's queue, starting at your saved place; it becomes the loaded book. */
+    private fun queueFor(b: Book): MediaSession.MediaItemsWithStartPosition {
+        if (book?.id == b.id && player.mediaItemCount > 0) {
+            save()
+            return MediaSession.MediaItemsWithStartPosition(itemsFor(b), player.currentMediaItemIndex, player.currentPosition.coerceAtLeast(0))
+        }
+        save()
+        error = null
+        var fresh = b
+        if (b.finished) fresh = Store.update(this, b.id) { it?.copy(finished = false, positionMs = 0) } ?: b
+        book = fresh
+        Settings(this).current = fresh.id
+        val (file, at) = fresh.locate(fresh.positionMs)
+        main.post { changed() }
+        return MediaSession.MediaItemsWithStartPosition(itemsFor(fresh), file, at)
+    }
+
+    private fun itemsFor(b: Book): List<MediaItem> {
+        val dir = Store.folder(this, b.id)
+        val art = CoverProvider.uri(this, b) ?: b.cover.takeIf { it.isNotBlank() && File(it).exists() }?.let { Uri.fromFile(File(it)) }
+        return b.files.mapIndexed { i, f ->
+            MediaItem.Builder().setMediaId("${b.id}/$i").setUri(Uri.fromFile(File(dir, f.local)))
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(b.title).setArtist(b.author).setAlbumTitle(b.seriesLine.ifBlank { b.title })
+                    .setArtworkUri(art).setIsPlayable(true).setIsBrowsable(false).setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK).build())
+                .build()
+        }
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         save()
@@ -159,14 +246,7 @@ class PlayerService : MediaSessionService() {
         if (book?.id == b.id && player.mediaItemCount > 0) { if (play) play(); return }
         save()
         error = null
-        val dir = Store.folder(this, b.id)
-        val art = b.cover.takeIf { it.isNotBlank() && File(it).exists() }?.let { Uri.fromFile(File(it)) }
-        val items = b.files.mapIndexed { i, f ->
-            MediaItem.Builder().setMediaId("${b.id}/$i").setUri(Uri.fromFile(File(dir, f.local)))
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(b.title).setArtist(b.author).setAlbumTitle(b.seriesLine.ifBlank { b.title })
-                    .setArtworkUri(art).setIsPlayable(true).setIsBrowsable(false).build())
-                .build()
-        }
+        val items = itemsFor(b)
         book = b
         Settings(this).current = b.id
         val start = if (b.finished) 0 else b.positionMs
