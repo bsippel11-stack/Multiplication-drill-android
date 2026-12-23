@@ -36,6 +36,7 @@ object Problems {
     /** Catches crashes: saves the report before Android closes the app; it's shown on the next start. */
     fun install(c: Context) {
         val app = c.applicationContext
+        scrub = { Settings(app).hide(it) }
         val before = Thread.getDefaultUncaughtExceptionHandler()
         if (before is Catcher) return
         Thread.setDefaultUncaughtExceptionHandler(Catcher(app, before))
@@ -52,7 +53,10 @@ object Problems {
     }
 
     /** Builds the report text. Pure (no Android Context) so it can be tested and used anywhere. */
-    fun report(where: String, e: Throwable?, what: String? = null, extra: String = "", likely: String? = null): String = buildString {
+    /** Blanks out what a report must not show (a login set up from an invite). */
+    @Volatile var scrub: (String) -> String = { it }
+
+    fun report(where: String, e: Throwable?, what: String? = null, extra: String = "", likely: String? = null): String = scrub(buildString {
         appendLine("PROBLEM REPORT · Audiobooks ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         appendLine("when: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}")
         appendLine("phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
@@ -87,7 +91,7 @@ object Problems {
                 c.stackTrace.take(8).forEach { appendLine("    at $it") }
             }
         }
-    }
+    })
 
     /** The first line of the app's own code in the error (where it went wrong in our code). */
     fun codeLine(e: Throwable): String? = generateSequence(e) { it.cause }
@@ -160,7 +164,7 @@ object Problems {
         save(a, r)
         if (a.isFinishing || a.isDestroyed) return
         AlertDialog.Builder(a).setTitle(title)
-            .setMessage((message ?: e?.message ?: "Something went wrong.") + "\n\nLikely why: " + why(e))
+            .setMessage(scrub((message ?: e?.message ?: "Something went wrong.") + "\n\nLikely why: " + why(e)))
             .setPositiveButton("OK", null)
             .setNeutralButton("Copy details") { _, _ -> copy(a, r) }
             .show()

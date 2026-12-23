@@ -74,7 +74,7 @@ class SetupActivity : Activity() {
             "The seedbox login (host, username, password). It's kept only on this phone.",
             "Server settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
         if (!Settings(this).serverSet) page.addView(flatButton("Got an invite? Join with it") {
-            Invite.join(this, null, PICK_INVITE) { build() }
+            Invite.join(this, PICK_INVITE)
         }.apply { layoutParams = Ui.wrap() }.margins(t = -4, b = 12))
 
         page.addView(button("Done") {
@@ -116,7 +116,7 @@ class SetupActivity : Activity() {
 
     @Deprecated("") override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(req, res, data)
-        if (req == PICK_INVITE && res == RESULT_OK) data?.data?.let { Invite.picked(this, it, PICK_INVITE) { build() } }
+        if (req == PICK_INVITE && res == RESULT_OK) data?.data?.let { Invite.picked(this, it) { build() } }
     }
 
     companion object {

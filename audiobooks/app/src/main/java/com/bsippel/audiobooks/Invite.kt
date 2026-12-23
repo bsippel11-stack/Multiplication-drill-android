@@ -18,8 +18,8 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * An invite: the seedbox login (and where rTorrent is) in a file locked with a passphrase, so it can sit at a public
- * link (a Synology share) and a friend's app sets itself up from it. Never holds the Claude API key: without one,
+ * An invite: the seedbox login (and where rTorrent is) in a file locked with a passphrase. You send the file (and the
+ * app) however you like; a friend's app opens it and sets itself up. Never holds the Claude API key: without one,
  * the friend's app looks books up on Google Books.
  *
  * Locked with AES-256-GCM, key from the passphrase with PBKDF2-SHA256 (200,000 rounds, random salt). Without the
@@ -71,9 +71,7 @@ object Invite {
         val start = text.indexOf('{')
         val o = runCatching { JSONObject(text.substring(start)) }.getOrNull()
         if (start < 0 || o == null || o.optString("type") != MAGIC)
-            throw NotAnInvite(if (text.trimStart().startsWith("<")) "That link opened a web page, not the invite file. " +
-                "In Synology, share the file itself and use its direct download link (or send the file and tap Open file)."
-            else "That isn't an Audiobooks invite file.")
+            throw NotAnInvite("That isn't an Audiobooks invite file.")
         val d = Base64.getDecoder()
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, key(pass, d.decode(o.getString("salt"))), GCMParameterSpec(128, d.decode(o.getString("iv"))))
@@ -92,41 +90,7 @@ object Invite {
         s.rtUser = o.optString("rtUser"); s.rtPassword = o.optString("rtPassword")
         s.connections = o.optInt("connections", 4)
         s.profile = profile
-    }
-
-    /**
-     * Downloads the invite from a link. A Synology share page (…/sharing/ID) isn't the file itself, so that one is
-     * tried as its direct download (…/fsdownload/ID/) too.
-     */
-    fun fetch(url: String, note: (String) -> Unit): String {
-        var landed = url.trim()
-        fun get(u: String): String {
-            note("GET ${u.substringBefore('?')}")
-            var c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
-            var hops = 0
-            while (true) {
-                c.connectTimeout = 15_000; c.readTimeout = 20_000; c.instanceFollowRedirects = false
-                c.setRequestProperty("User-Agent", "Audiobooks")
-                val code = c.responseCode
-                if (code in 300..399 && hops++ < 6) {
-                    val next = java.net.URL(c.url, c.getHeaderField("Location")).toString()
-                    note("→ $code to ${next.substringBefore('?')}")
-                    c.disconnect(); c = java.net.URL(next).openConnection() as java.net.HttpURLConnection; continue
-                }
-                if (code != 200) throw java.io.IOException("The link answered HTTP $code")
-                landed = c.url.toString()
-                return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }.also { note("got ${it.length} characters from ${c.url.host}") }
-            }
-        }
-        val first = get(url.trim())
-        if (first.contains(MAGIC)) return first
-        val m = Regex("""^(https?://[^/]+)/sharing/([A-Za-z0-9]+)""").find(landed)
-            ?: Regex("""(https?://[^/"']+)/sharing/([A-Za-z0-9]+)""").find(first)
-        if (m != null) {
-            val direct = "${m.groupValues[1]}/fsdownload/${m.groupValues[2]}/invite"
-            runCatching { get(direct) }.getOrNull()?.takeIf { it.contains(MAGIC) }?.let { return it }
-        }
-        return first
+        s.managed = true
     }
 
     // ---- Screens ----
@@ -134,7 +98,8 @@ object Invite {
     /** Settings › Make an invite: a passphrase, then save the locked file (e.g. straight into Synology Drive). */
     fun make(a: Activity, request: Int) {
         val s = Settings(a)
-        if (!s.serverSet) { AlertDialog.Builder(a).setMessage("Set up the server first.").setPositiveButton("OK", null).show(); return }
+        if (!s.serverSet || s.managed) { AlertDialog.Builder(a).setMessage(if (s.managed) "This phone was set up from an invite, so it can't make one."
+            else "Set up the server first.").setPositiveButton("OK", null).show(); return }
         val box = a.column(20)
         box.addView(a.text("Passphrase", 13f, Ui.DIM))
         val pass = EditText(a).apply { setText(newPassphrase()); setTextColor(Ui.TEXT); isSingleLine = true }
@@ -164,8 +129,8 @@ object Invite {
         try {
             a.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
             AlertDialog.Builder(a).setTitle("Invite saved")
-                .setMessage("Put it on your NAS and share it with a link. Your friend taps Join with an invite in Setup and " +
-                    "enters the link, this passphrase, and their own name:\n\n${pendingPass}")
+                .setMessage("Send your friend this file and the app. In Setup they tap Join with an invite, pick the file, and " +
+                    "enter this passphrase and their own name:\n\n${pendingPass}")
                 .setPositiveButton("OK", null)
                 .setNeutralButton("Copy passphrase") { _, _ ->
                     a.getSystemService(android.content.ClipboardManager::class.java)
@@ -176,14 +141,22 @@ object Invite {
         } finally { pending = null }
     }
 
-    /** Setup / Settings › Join with an invite: link (or a file), passphrase, and this person's own name. */
-    fun join(a: Activity, file: String? = null, pickRequest: Int, done: () -> Unit) {
+    /** Setup / Settings › Join with an invite: pick the invite file, then the passphrase and this person's name. */
+    fun join(a: Activity, pickRequest: Int) {
+        Problems.step("Join with an invite: pick file")
+        @Suppress("DEPRECATION")
+        a.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), pickRequest)
+    }
+
+    /** The invite file was picked: ask for the passphrase and name, then set up. */
+    fun picked(a: Activity, uri: android.net.Uri, done: () -> Unit) {
+        val text = runCatching { a.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) } }
+            .getOrElse { Problems.show(a, "Couldn't open that file", "Join with an invite › open file", it); return }
+        if (!text.contains(MAGIC)) {
+            AlertDialog.Builder(a).setMessage("That isn't an Audiobooks invite file.").setPositiveButton("OK", null).show(); return
+        }
         val box = a.column(20)
-        val link = EditText(a).apply { hint = "https://…  (link to the invite)"; setTextColor(Ui.TEXT); setHintTextColor(Ui.DIM); isSingleLine = true }
-        if (file == null) {
-            box.addView(a.text("Invite link", 13f, Ui.DIM)); box.addView(link)
-        } else box.addView(a.text("Invite file opened.", 13f, Ui.ACCENT))
-        box.addView(a.text("Passphrase", 13f, Ui.DIM).margins(t = 8))
+        box.addView(a.text("Passphrase", 13f, Ui.DIM))
         val pass = EditText(a).apply {
             setTextColor(Ui.TEXT); isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
@@ -193,34 +166,21 @@ object Invite {
         val name = EditText(a).apply { hint = "e.g. Mike"; setText(Settings(a).profile); setTextColor(Ui.TEXT); setHintTextColor(Ui.DIM); isSingleLine = true }
         box.addView(name)
         box.addView(a.text("Your books go in your own folder on the seedbox, so you only see yours.", 12f, Ui.DIM).margins(t = 8))
-        val b = AlertDialog.Builder(a).setTitle("Join with an invite").setView(box)
+        AlertDialog.Builder(a).setTitle("Join with an invite").setView(box)
             .setPositiveButton("Join") { _, _ ->
                 val who = Settings.cleanProfile(name.text.toString())
                 if (who.isBlank()) { AlertDialog.Builder(a).setMessage("Enter your name (it names your folder).").setPositiveButton("OK", null).show(); return@setPositiveButton }
-                run(a, file, link.text.toString(), pass.text.toString(), who, done)
+                run(a, text, pass.text.toString(), who, done)
             }
-            .setNegativeButton("Cancel", null)
-        if (file == null) b.setNeutralButton("Open file instead") { _, _ ->
-            @Suppress("DEPRECATION")
-            a.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), pickRequest)
-        }
-        b.show()
+            .setNegativeButton("Cancel", null).show()
     }
 
-    /** An invite file was picked: read it and ask for the passphrase. */
-    fun picked(a: Activity, uri: android.net.Uri, pickRequest: Int, done: () -> Unit) {
-        val text = runCatching { a.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) } }
-            .getOrElse { Problems.show(a, "Couldn't open that file", "Join with an invite › open file", it); return }
-        join(a, text, pickRequest, done)
-    }
-
-    private fun run(a: Activity, file: String?, url: String, pass: String, who: String, done: () -> Unit) {
+    private fun run(a: Activity, text: String, pass: String, who: String, done: () -> Unit) {
         Problems.step("Join with an invite")
         val wait = android.app.ProgressDialog.show(a, null, "Opening the invite…", true)
         val log = StringBuilder()
         Thread {
             try {
-                val text = file ?: fetch(url) { log.appendLine(it) }
                 val o = unlock(text, pass)
                 log.appendLine("opened: ${o.optString("user")}@${o.optString("host")}, password ${o.optString("password").length} characters")
                 val s = Settings(a)
@@ -229,7 +189,7 @@ object Invite {
                     wait.dismiss()
                     Sync.schedule(a); Sync.now(a)
                     AlertDialog.Builder(a).setTitle("You're set up")
-                        .setMessage("Connected to ${s.host} as ${s.profile}. Your books go in ${s.booksFolder}.")
+                        .setMessage("Connected to the seedbox as ${s.profile}. Your books go in your own folder.")
                         .setPositiveButton("OK") { _, _ -> done() }.show()
                 }
             } catch (e: Throwable) {

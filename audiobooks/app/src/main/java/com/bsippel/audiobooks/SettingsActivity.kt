@@ -52,34 +52,60 @@ class SettingsActivity : Activity() {
         page.addView(text("Settings", 26f, bold = true))
 
         heading("Server")
-        page.addView(text("Your seedbox's SFTP/SSH login (Connect page). Kept only on this phone.", 13f, Ui.DIM))
-        val host = field("Host", s.host, hint = "e.g. yourname.usbx.me")
-        val port = field("SSH port", s.port.toString(), InputType.TYPE_CLASS_NUMBER)
-        val user = field("Username", s.user, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
-        val pass = field("Password", s.password, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        page.addView(Switch(this).apply {
-            text = "Show password"; setTextColor(Ui.DIM)
-            setOnCheckedChangeListener { _, on ->
-                pass.inputType = InputType.TYPE_CLASS_TEXT or if (on) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
-                pass.setSelection(pass.text.length)
+        if (s.managed) {
+            // Set up from an invite: the login stays out of sight.
+            val c = card()
+            c.addView(text("✓  Set up from an invite", 17f, Ui.ACCENT, true))
+            c.addView(text("Connected to the seedbox. The login came locked in the invite and isn't shown on this phone.", 13f, Ui.DIM).margins(t = 4))
+            page.addView(c.margins(t = 6))
+            val profile = field("Your name (your own folder)", s.profile, hint = "e.g. Mike")
+            page.addView(button("Save and test the connection") {
+                s.profile = profile.text.toString().ifBlank { s.profile }; profile.setText(s.profile)
+                Problems.step("Test connection"); test()
+            }.margins(t = 12))
+            page.addView(flatButton("Remove this setup") {
+                AlertDialog.Builder(this).setTitle("Remove this setup?")
+                    .setMessage("Takes the seedbox login off this phone. Your downloaded books stay. To connect again you'll need the invite file and passphrase.")
+                    .setPositiveButton("Remove") { _, _ -> s.forgetServer(); Sync.schedule(this); build() }
+                    .setNegativeButton("Cancel", null).show()
+            }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
+        } else {
+            page.addView(text("Your seedbox's SFTP/SSH login (Connect page). Kept only on this phone.", 13f, Ui.DIM))
+            val host = field("Host", s.host, hint = "e.g. yourname.usbx.me")
+            val port = field("SSH port", s.port.toString(), InputType.TYPE_CLASS_NUMBER)
+            val user = field("Username", s.user, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+            val pass = field("Password", s.password, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+            page.addView(Switch(this).apply {
+                text = "Show password"; setTextColor(Ui.DIM)
+                setOnCheckedChangeListener { _, on ->
+                    pass.inputType = InputType.TYPE_CLASS_TEXT or if (on) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    pass.setSelection(pass.text.length)
+                }
+            })
+            val folder = field("Download folder on the server", s.folder, hint = Settings.DEFAULT_FOLDER)
+            val profile = field("Profile name (your own folder)", s.profile, hint = "e.g. Brett")
+            val main = Switch(this).apply {
+                text = "Also show books in the main folder"; isChecked = s.includeMain; setTextColor(Ui.TEXT)
+                setOnCheckedChangeListener { _, on -> s.includeMain = on }
             }
-        })
-        val folder = field("Download folder on the server", s.folder, hint = Settings.DEFAULT_FOLDER)
-        val profile = field("Profile name (your own folder)", s.profile, hint = "e.g. Brett")
-        page.addView(text("Sharing the seedbox? Give each phone its own profile name. The app then uses only " +
-            "${s.folder.trimEnd('/')}/<name>, so each person sees only their own books. Leave it blank for the whole folder.", 12f, Ui.DIM))
-        fun saveServer() {
-            val changedHost = host.text.toString().trim() != s.host
-            s.host = host.text.toString(); s.port = port.text.toString().toIntOrNull() ?: 22
-            s.user = user.text.toString(); s.password = pass.text.toString()
-            pass.setText(s.password)
-            s.folder = folder.text.toString().ifBlank { Settings.DEFAULT_FOLDER }
-            s.profile = profile.text.toString(); profile.setText(s.profile)
-            if (changedHost) s.hostKey = ""
+            page.addView(text("Sharing the seedbox? Give each phone its own profile name. The app then uses only " +
+                "${s.folder.trimEnd('/')}/<name>, so each person sees only their own books. Leave it blank for the whole folder.", 12f, Ui.DIM))
+            page.addView(main)
+            page.addView(text("With a profile: also shows books lying in the main folder from before profiles (never another " +
+                "profile's folder). New downloads still go in your own folder.", 12f, Ui.DIM))
+            fun saveServer() {
+                val changedHost = host.text.toString().trim() != s.host
+                s.host = host.text.toString(); s.port = port.text.toString().toIntOrNull() ?: 22
+                s.user = user.text.toString(); s.password = pass.text.toString()
+                pass.setText(s.password)
+                s.folder = folder.text.toString().ifBlank { Settings.DEFAULT_FOLDER }
+                s.profile = profile.text.toString(); profile.setText(s.profile)
+                if (changedHost) s.hostKey = ""
+            }
+            page.addView(button("Save and test the connection") {
+                saveServer(); Problems.step("Test connection"); test()
+            }.margins(t = 12))
         }
-        page.addView(button("Save and test the connection") {
-            saveServer(); Problems.step("Test connection"); test()
-        }.margins(t = 12))
 
         heading("Checking for new books")
         page.addView(text("How often the app looks on the server for new books (and downloads them).", 13f, Ui.DIM))
@@ -113,29 +139,36 @@ class SettingsActivity : Activity() {
         heading("rTorrent")
         page.addView(text("The app talks to rTorrent through your server login: it downloads books as soon as rTorrent finishes " +
             "them, shows their progress, and adds magnet links and .torrent files. It finds rTorrent by itself; fill these in only if it can't.", 13f, Ui.DIM))
-        val sock = field("Control (RPC web address, socket path, or host:port)", s.rtSocket, hint = "found automatically")
-        val rtUser = field("RPC / ruTorrent username", s.rtUser, hint = "same as the server's")
-        val rtPass = field("RPC / ruTorrent password", s.rtPassword,
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, hint = "same as the server's")
-        page.addView(text("On Ultra.cc these are on the control panel under ruTorrent: the RPC address " +
-            "(https://you.server.usbx.me/RPC2) and its username and password.", 12f, Ui.DIM))
-        val watch = field("Watch folder for .torrent files", s.rtWatch, hint = "found automatically")
+        val rtFields = if (s.managed) null else run {
+            val sock = field("Control (RPC web address, socket path, or host:port)", s.rtSocket, hint = "found automatically")
+            val rtUser = field("RPC / ruTorrent username", s.rtUser, hint = "same as the server's")
+            val rtPass = field("RPC / ruTorrent password", s.rtPassword,
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, hint = "same as the server's")
+            page.addView(text("On Ultra.cc these are on the control panel under ruTorrent: the RPC address " +
+                "(https://you.server.usbx.me/RPC2) and its username and password.", 12f, Ui.DIM))
+            val watch = field("Watch folder for .torrent files", s.rtWatch, hint = "found automatically")
+            listOf(sock, rtUser, rtPass, watch)
+        }
         page.addView(Switch(this).apply {
             text = "Clean up the server after a book is on the phone"; isChecked = s.cleanup; setTextColor(Ui.TEXT)
             setOnCheckedChangeListener { _, on -> s.cleanup = on }
         }.margins(t = 8))
         page.addView(text("Takes the torrent out of rTorrent and deletes its files on the server (it stops seeding).", 12f, Ui.DIM))
         page.addView(button("Save and find rTorrent") {
-            s.rtSocket = sock.text.toString(); s.rtWatch = watch.text.toString()
-            s.rtUser = rtUser.text.toString(); s.rtPassword = rtPass.text.toString()
+            rtFields?.let { (sock, rtUser, rtPass, watch) ->
+                s.rtSocket = sock.text.toString(); s.rtUser = rtUser.text.toString()
+                s.rtPassword = rtPass.text.toString(); s.rtWatch = watch.text.toString()
+            }
             Problems.step("Find rTorrent"); findRtorrent()
         }.margins(t = 12))
 
-        heading("Share with a friend")
-        page.addView(text("Make an invite: your seedbox login in a file locked with a passphrase. Put it on your NAS with a " +
-            "link; a friend's app sets itself up from it with their own profile folder. Your Claude key isn't in it.", 13f, Ui.DIM))
-        page.addView(flatButton("Make an invite") { Invite.make(this, MAKE_INVITE) }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
-        page.addView(flatButton("Join with an invite") { Invite.join(this, null, PICK_INVITE) { build() } }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
+        if (!s.managed) {
+            heading("Share with a friend")
+            page.addView(text("Make an invite: your seedbox login in a file locked with a passphrase. Send it with the app; a " +
+                "friend's app sets itself up from it with their own profile folder. Your Claude key isn't in it.", 13f, Ui.DIM))
+            page.addView(flatButton("Make an invite") { Invite.make(this, MAKE_INVITE) }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
+            page.addView(flatButton("Join with an invite") { Invite.join(this, PICK_INVITE) }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
+        }
 
         heading("Book details (Claude)")
         page.addView(text("With your Claude API key the app searches the web for each new book's series, published date, " +
@@ -204,7 +237,7 @@ class SettingsActivity : Activity() {
                 runOnUiThread {
                     wait.dismiss()
                     AlertDialog.Builder(this).setTitle("rTorrent found")
-                        .setMessage("Control: ${s.rtSocket}\nWatch folder: ${s.rtWatch.ifBlank { "(none found)" }}\n\n" +
+                        .setMessage((if (s.managed) "" else "Control: ${s.rtSocket}\nWatch folder: ${s.rtWatch.ifBlank { "(none found)" }}\n\n") +
                             "${torrents.size} torrents, ${torrents.count { !it.complete }} downloading.\n\n" +
                             torrents.filter { !it.complete }.take(8).joinToString("\n") { "• ${it.name} · ${it.percent}%" })
                         .setPositiveButton("OK", null).show()
@@ -216,7 +249,7 @@ class SettingsActivity : Activity() {
                     val r = Problems.report("Settings › Find rTorrent", e, extra = log.toString(), likely = Sync.why(e))
                     Problems.save(this, r)
                     AlertDialog.Builder(this).setTitle("Couldn't reach rTorrent")
-                        .setMessage("${e.message ?: e.javaClass.simpleName}\n\nLikely why: ${Sync.why(e)}\n\nWithout it, the app still downloads " +
+                        .setMessage(Problems.scrub("${e.message ?: e.javaClass.simpleName}") + "\n\nLikely why: ${Sync.why(e)}\n\nWithout it, the app still downloads " +
                             "books once they stop changing for 10 minutes.")
                         .setPositiveButton("OK", null).setNeutralButton("Copy details") { _, _ -> Problems.copy(this, r) }.show()
                     build()
@@ -226,23 +259,22 @@ class SettingsActivity : Activity() {
     }
 
     private fun test() {
-        val wait = android.app.ProgressDialog.show(this, null, "Connecting to ${s.host}…", true)
+        val wait = android.app.ProgressDialog.show(this, null, if (s.managed) "Connecting to the seedbox…" else "Connecting to ${s.host}…", true)
         thread {
             val log = StringBuilder()
             try {
-                log.appendLine("connect ${s.user}@${s.host}:${s.port}, password ${s.password.length} characters")
+                log.appendLine(s.hide("connect ${s.user}@${s.host}:${s.port}, password ${s.password.length} characters"))
                 val (books, busy) = Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
-                    log.appendLine("connected; listing ${s.booksFolder}")
-                    if (s.profile.isNotBlank()) server.mkdirs(s.booksFolder)
-                    val all = server.listAll(s.booksFolder)
+                    log.appendLine("connected; listing ${s.scanFolder}")
+                    val all = Sync.listBooks(server, s) { log.appendLine(it) }.first
                     log.appendLine("${all.size} files")
-                    Scan.books(s.booksFolder, all, System.currentTimeMillis() / 1000)
+                    Scan.books(s.scanFolder, all, System.currentTimeMillis() / 1000)
                 }
                 runOnUiThread {
                     wait.dismiss()
                     Sync.schedule(this)
                     AlertDialog.Builder(this).setTitle("Connected")
-                        .setMessage("Found ${books.size} book${if (books.size == 1) "" else "s"} in ${s.booksFolder}" +
+                        .setMessage("Found ${books.size} book${if (books.size == 1) "" else "s"} in ${s.scanFolder}" +
                             (if (busy.isNotEmpty()) " (and ${busy.size} still downloading)" else "") + ".\n\n" +
                             books.take(12).joinToString("\n") { "• " + it.guess.title } + "\n\nDownload them now?")
                         .setPositiveButton("Download") { _, _ -> Sync.now(this) }
@@ -254,7 +286,7 @@ class SettingsActivity : Activity() {
                     val r = Problems.report("Settings › Test connection", e, extra = log.toString(), likely = Sync.why(e))
                     Problems.save(this, r)
                     AlertDialog.Builder(this).setTitle("Couldn't connect")
-                        .setMessage("${e.message ?: e.javaClass.simpleName}\n\nLikely why: ${Sync.why(e)}")
+                        .setMessage(Problems.scrub("${e.message ?: e.javaClass.simpleName}") + "\n\nLikely why: ${Sync.why(e)}")
                         .setPositiveButton("OK", null).setNeutralButton("Copy details") { _, _ -> Problems.copy(this, r) }.show()
                     build()
                 }
@@ -267,7 +299,7 @@ class SettingsActivity : Activity() {
         val uri = data?.data ?: return
         if (res != RESULT_OK) return
         if (req == MAKE_INVITE) Invite.saved(this, uri)
-        if (req == PICK_INVITE) Invite.picked(this, uri, PICK_INVITE) { build() }
+        if (req == PICK_INVITE) Invite.picked(this, uri) { build() }
     }
 
     companion object {

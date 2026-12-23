@@ -94,7 +94,7 @@ object Sync {
         val t0 = System.currentTimeMillis()
         val steps = StringBuilder()
         fun note(x: String) {
-            steps.append("[").append((System.currentTimeMillis() - t0) / 100 / 10.0).append("s] ").append(x).append('\n')
+            steps.append("[").append((System.currentTimeMillis() - t0) / 100 / 10.0).append("s] ").append(s.hide(x)).append('\n')
         }
         // Keeps Wi-Fi awake with the screen off while downloading (WorkManager already keeps the phone awake).
         val wifi = runCatching {
@@ -102,17 +102,15 @@ object Sync {
                 ?.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "audiobooks:sync")
                 ?.apply { setReferenceCounted(false); acquire() }
         }.getOrNull()
-        fun say(x: String) { if (x == status) return; status = x; tell(); progress(x) }
+        fun say(raw: String) { val x = s.hide(raw); if (x == status) return; status = x; tell(); progress(x) }
         try {
             if (!s.serverSet) { last = "Set up the server in Settings"; return true }
-            say("Connecting to ${s.host}…")
+            say(if (s.managed) "Connecting to the seedbox…" else "Connecting to ${s.host}…")
             note("connect ${s.user}@${s.host}:${s.port}, password ${s.password.length} characters, folder ${s.booksFolder}")
             Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
                 note("connected")
-                if (s.profile.isNotBlank()) server.mkdirs(s.booksFolder)
-                val all = server.listAll(s.booksFolder)
-                note("${all.size} files under ${s.booksFolder}")
-                val (scanFound, scanBusy) = Scan.books(s.booksFolder, all, System.currentTimeMillis() / 1000)
+                val (all, others) = listBooks(server, s, ::note)
+                val (scanFound, scanBusy) = Scan.books(s.scanFolder, all, System.currentTimeMillis() / 1000)
                 // rTorrent says exactly which downloads are finished; without it, "no change for 10 minutes" decides.
                 val rt = runCatching { RTorrent.connect(server, s, ::note) }.getOrNull()
                 var rtProblem = ""
@@ -123,7 +121,7 @@ object Sync {
                 if (torrents != null) note("rTorrent: ${torrents.size} torrents, ${torrents.count { !it.complete }} still downloading")
                 val (found, busy) = split(scanFound, scanBusy, torrents, server::absolute)
                 note("${found.size} books, ${busy.size} still downloading: ${busy.joinToString { Scan.name(it.path) }}")
-                val onSeedbox = torrents?.let { showOnSeedbox(c, s, it, server::absolute) } ?: emptyList()
+                val onSeedbox = torrents?.let { ts -> showOnSeedbox(c, s, ts.filter { t -> others.none { t.path.startsWith("$it/") || t.path == it } }, server::absolute) } ?: emptyList()
                 val have = Store.all(c).associateBy { it.id }
                 val ignored = Store.ignored(c)
                 val todo = found.filter { f -> f.path !in ignored && (have[f.id]?.ready != true) }
@@ -160,7 +158,7 @@ object Sync {
         } catch (e: Throwable) {
             note("error: ${e.javaClass.name}: ${e.message}")
             lastError = e
-            last = "Couldn't check the server: ${e.message ?: e.javaClass.simpleName}"
+            last = s.hide("Couldn't check the server: ${e.message ?: e.javaClass.simpleName}")
             Problems.save(c, Problems.report("Checking the server for new books", e, extra = steps.toString(), likely = why(e)))
             return e is java.io.IOException || e is com.jcraft.jsch.JSchException
         } finally {
@@ -218,6 +216,32 @@ object Sync {
         Store.update(c, f.id) { it?.copy(downloaded = before) }
     }
 
+    /** Marks a profile's folder on the server, so other profiles' apps leave it alone. */
+    const val MARKER = ".audiobooks-profile"
+
+    /**
+     * The files this app may see: its scan folder, less other profiles' folders (each holds a [MARKER]).
+     * Returns them and those folders (from /), and makes and marks this profile's own folder.
+     */
+    fun listBooks(server: Server, s: Settings, note: (String) -> Unit): Pair<List<RemoteFile>, List<String>> {
+        if (s.profile.isNotBlank()) {
+            server.mkdirs(s.booksFolder)
+            val mark = "${s.booksFolder}/$MARKER"
+            if (!server.exists(mark)) runCatching { server.upload("Audiobooks profile: ${s.profile}\n".toByteArray(), mark) }
+        }
+        val all = server.listAll(s.scanFolder)
+        val (files, others) = visible(all, s.profile.isNotBlank(), s.booksFolder)
+        note("${files.size} files under ${s.scanFolder}" + if (others.isEmpty()) "" else ", skipping ${others.size} other profile folder(s)")
+        return files to others.map { server.absolute(it) }
+    }
+
+    /** [all] less the marker files and, with a profile, the folders other profiles marked. */
+    fun visible(all: List<RemoteFile>, hasProfile: Boolean, own: String): Pair<List<RemoteFile>, List<String>> {
+        val marked = all.filter { Scan.name(it.path) == MARKER }.map { Scan.parent(it.path) }
+        val others = if (hasProfile) marked.filter { it.trimEnd('/') != own.trimEnd('/') } else emptyList()
+        return all.filter { f -> Scan.name(f.path) != MARKER && others.none { f.path.startsWith("$it/") } } to others
+    }
+
     /** True when the book at [abs] (a path from /) is the torrent's download, or inside it, or holds it. */
     fun matches(abs: String, t: Torrent): Boolean {
         val a = abs.trimEnd('/'); val p = t.path.trimEnd('/')
@@ -244,12 +268,12 @@ object Sync {
      * Returns them; entries for ones that finished (or went away) are taken out.
      */
     private fun showOnSeedbox(c: Context, s: Settings, torrents: List<Torrent>, abs: (String) -> String): List<Torrent> {
-        val root = abs(s.booksFolder)
+        val root = abs(s.scanFolder)
         val ignored = Store.ignored(c)
         val loading = torrents.filter { !it.complete && it.path.startsWith("$root/") }
         val ids = mutableSetOf<String>()
         for (t in loading) {
-            val rel = s.booksFolder + t.path.removePrefix(root)
+            val rel = s.scanFolder + t.path.removePrefix(root)
             if (rel in ignored) continue
             val id = Scan.id(rel); ids += id
             val g = Names.guess(if (Scan.isAudio(t.name)) t.name.substringBeforeLast('.') else t.name, null)

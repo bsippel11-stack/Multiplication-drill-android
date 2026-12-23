@@ -27,8 +27,12 @@ class Settings(c: Context) {
      * people sharing one seedbox don't see each other's downloads in the app. Blank = the whole folder.
      */
     var profile: String get() = p.getString("profile", "").orEmpty(); set(v) = p.edit().putString("profile", cleanProfile(v)).apply()
-    /** The folder this app scans and adds downloads to: [folder], or its [profile] subfolder. */
+    /** The folder this app adds downloads to: [folder], or its [profile] subfolder. */
     val booksFolder get() = folder.trimEnd('/') + if (profile.isBlank()) "" else "/$profile"
+    /** With a profile: also show books lying in the main folder (from before profiles), but never other profiles' folders. */
+    var includeMain: Boolean get() = p.getBoolean("includeMain", false); set(v) = p.edit().putBoolean("includeMain", v).apply()
+    /** The folder this app looks for books in. */
+    val scanFolder get() = if (profile.isNotBlank() && includeMain) folder.trimEnd('/') else booksFolder
 
     /** Pieces a big file is downloaded in at once, each over its own connection (1 = one at a time). */
     var connections: Int get() = p.getInt("connections", 4); set(v) = p.edit().putInt("connections", v).apply()
@@ -55,6 +59,24 @@ class Settings(c: Context) {
 
     /** The book playing last (for the widget and the "Continue" bar). */
     var current: String get() = p.getString("current", "").orEmpty(); set(v) = p.edit().putString("current", v).apply()
+
+    /** Set up from an invite: the login is never shown on this phone (Settings hides it, reports blank it out). */
+    var managed: Boolean get() = p.getBoolean("managed", false); set(v) = p.edit().putBoolean("managed", v).apply()
+
+    /** [t] with the server's address, usernames and passwords blanked out, on a phone set up from an invite. */
+    fun hide(t: String): String {
+        if (!managed) return t
+        var r = t
+        listOf(password, rtPassword, rtSocket, host, rtUser, user).filter { it.length >= 3 }.distinct()
+            .sortedByDescending { it.length }.forEach { r = r.replace(it, "•••", ignoreCase = true) }
+        return r
+    }
+
+    /** Takes the invite's login off this phone. */
+    fun forgetServer() {
+        p.edit().remove("host").remove("port").remove("user").remove("password").remove("hostKey").remove("rtSocket")
+            .remove("rtWatch").remove("rtUser").remove("rtPassword").remove("managed").apply()
+    }
 
     val serverSet get() = host.isNotBlank() && user.isNotBlank() && password.isNotBlank()
 

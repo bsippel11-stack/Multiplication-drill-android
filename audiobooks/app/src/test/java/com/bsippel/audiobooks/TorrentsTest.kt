@@ -140,4 +140,20 @@ class TorrentsTest {
         }
         srv.close()
     }
+
+    /** Brett sees his folder and the old books in the main folder, never Mike's folder. */
+    @Test fun otherProfilesFoldersStayHidden() {
+        val all = listOf(
+            RemoteFile("downloads/rtorrent/Old Book/a.mp3", 1, 0),
+            RemoteFile("downloads/rtorrent/Brett/.audiobooks-profile", 1, 0),
+            RemoteFile("downloads/rtorrent/Brett/New Book.m4b", 1, 0),
+            RemoteFile("downloads/rtorrent/Mike/.audiobooks-profile", 1, 0),
+            RemoteFile("downloads/rtorrent/Mike/His Book.m4b", 1, 0),
+            RemoteFile("downloads/rtorrent/Mikey Book/b.mp3", 1, 0))
+        val (files, others) = Sync.visible(all, true, "downloads/rtorrent/Brett")
+        assertEquals(listOf("downloads/rtorrent/Old Book/a.mp3", "downloads/rtorrent/Brett/New Book.m4b", "downloads/rtorrent/Mikey Book/b.mp3"), files.map { it.path })
+        assertEquals(listOf("downloads/rtorrent/Mike"), others)
+        // No profile (the whole folder, as before): everything but the marker files.
+        assertEquals(4, Sync.visible(all, false, "downloads/rtorrent").first.size)
+    }
 }

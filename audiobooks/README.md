@@ -87,3 +87,9 @@ blocks, and turning the phone on each screen.
     file, the passphrase and their name.
 - **2.1** (13): lock screen and notification controls are back 15 s · play/pause · ahead 15 s.
 - **2.2** (14): rTorrent through its RPC web address (Ultra.cc: https://you.server.usbx.me/RPC2, filled in by itself) with the ruTorrent login; a refused login says so in the library status line.
+- **2.3** (15): profiles mark their folder on the server; with a profile, "Also show books in the main folder" shows
+  books from before profiles but never another profile's folder.
+- **2.4** (16): invites are file-only: Make an invite saves the locked file; Join with an invite opens it.
+- **2.5** (17): a phone set up from an invite never shows the login: Settings says "Set up from an invite" (name and
+  Remove this setup only), no Make an invite, and status lines and problem reports blank out the address, usernames
+  and passwords. App data isn't included in phone backups.

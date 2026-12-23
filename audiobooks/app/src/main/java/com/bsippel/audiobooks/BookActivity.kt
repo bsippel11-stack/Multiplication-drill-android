@@ -160,7 +160,7 @@ class BookActivity : Activity() {
                     val r = Problems.report("Book › Delete \"${b.title}\" on the server", e, extra = log.toString(), likely = Sync.why(e))
                     Problems.save(this, r)
                     AlertDialog.Builder(this).setTitle("Couldn't delete it on the server")
-                        .setMessage("${e.message ?: e.javaClass.simpleName}\n\nLikely why: ${Sync.why(e)}\n\n" +
+                        .setMessage(Problems.scrub("${e.message ?: e.javaClass.simpleName}") + "\n\nLikely why: ${Sync.why(e)}\n\n" +
                             "You can delete it from this phone only; the app then won't download it again.")
                         .setPositiveButton("Delete from phone only") { _, _ ->
                             Store.ignore(this, b.remotePath); Store.remove(this, b.id); finish()

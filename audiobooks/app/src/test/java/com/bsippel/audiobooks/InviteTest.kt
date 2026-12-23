@@ -9,11 +9,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import java.net.ServerSocket
-import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@org.robolectric.annotation.SQLiteMode(org.robolectric.annotation.SQLiteMode.Mode.LEGACY)
 class InviteTest {
 
     @Test fun locksTheLoginButNotTheClaudeKey() {
@@ -39,37 +38,33 @@ class InviteTest {
         assertEquals("downloads/rtorrent/Mike", friend.booksFolder)
 
         try { Invite.unlock(file, "wrong-pass-1234"); fail() } catch (e: Invite.WrongPassphrase) {}
-        try { Invite.unlock("<html><body>Synology</body></html>", pass); fail() } catch (e: Invite.NotAnInvite) {
-            assertTrue(e.message!!.contains("web page"))
-        }
+        try { Invite.unlock("just some text", pass); fail() } catch (e: Invite.NotAnInvite) {}
     }
 
-    /** A Synology share link opens a page; the app then tries the share's direct download. */
-    @Test fun followsASynologyShareToTheFile() {
-        val invite = Invite.lock(org.json.JSONObject().put("host", "h").put("user", "u").put("password", "p"), "abcd-efgh-jkmn")
-        val srv = ServerSocket(0)
-        val seen = mutableListOf<String>()
-        thread(isDaemon = true) {
-            repeat(3) {
-                val sock = runCatching { srv.accept() }.getOrNull() ?: return@thread
-                sock.use { s ->
-                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
-                    val path = req.split(' ').getOrElse(1) { "/" }
-                    synchronized(seen) { seen += path }
-                    val (code, body) = when {
-                        path.startsWith("/s/") -> "302 Found\r\nLocation: /sharing/AbC123" to ""
-                        path.startsWith("/sharing/") -> "200 OK" to "<html><body>Shared file: invite</body></html>"
-                        path.startsWith("/fsdownload/AbC123/") -> "200 OK" to invite
-                        else -> "404 Not Found" to ""
-                    }
-                    val b = body.toByteArray()
-                    s.getOutputStream().write(("HTTP/1.1 $code\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n").toByteArray() + b)
-                }
-            }
-        }
-        val got = Invite.fetch("http://127.0.0.1:${srv.localPort}/s/AbC123") {}
-        srv.close()
-        assertEquals("h", Invite.unlock(got, "abcd-efgh-jkmn").getString("host"))
-        assertEquals(listOf("/s/AbC123", "/sharing/AbC123", "/fsdownload/AbC123/invite"), seen)
+    /** A phone set up from an invite never shows the login: Settings hides it and reports blank it out. */
+    @Test fun anInvitedPhoneNeverShowsTheLogin() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences("settings", 0).edit().clear().commit()
+        val s = Settings(app)
+        Invite.apply(s, org.json.JSONObject().put("host", "lw903.usbx.me").put("user", "bsippel11").put("password", "hunter2-secret")
+            .put("rtSocket", "https://bsippel11.lw903.usbx.me/RPC2"), "Mike")
+        assertTrue(s.managed)
+        val hidden = s.hide("connect bsippel11@lw903.usbx.me:22 via https://bsippel11.lw903.usbx.me/RPC2, /home/bsippel11/x, hunter2-secret")
+        assertFalse(hidden.contains("bsippel11")); assertFalse(hidden.contains("usbx")); assertFalse(hidden.contains("hunter2"))
+
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        val a = org.robolectric.Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        fun all(v: android.view.View): List<android.view.View> = listOf(v) +
+            ((v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it)) } } ?: emptyList())
+        val shown = all(a.window.decorView).filterIsInstance<android.widget.TextView>().joinToString("\n") { "${it.text} ${it.hint ?: ""}" }
+        assertFalse(shown.contains("lw903")); assertFalse(shown.contains("bsippel11")); assertFalse(shown.contains("hunter2"))
+        assertTrue(shown.contains("Set up from an invite"))
+        assertFalse(shown.contains("Make an invite"))
+
+        // Reports blank it out too.
+        Problems.install(a)
+        assertFalse(Problems.report("test", java.net.UnknownHostException("lw903.usbx.me")).contains("lw903"))
+        s.forgetServer()
+        assertFalse(s.managed); assertEquals("", s.password)
     }
 }
