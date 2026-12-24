@@ -60,4 +60,13 @@ class CarTest {
         assertEquals(ComponentName(app, PlayerService::class.java).className, found.single().serviceInfo.name)
         assertNotNull(pm.resolveContentProvider("${app.packageName}.covers", 0))
     }
+
+    @Test fun theCarLogShowsWhoAsked() {
+        val app = RuntimeEnvironment.getApplication()
+        CarLog.clear(app)
+        assertTrue(CarLog.report(app).contains("never asked"))
+        CarLog.add(app, "library root for ${CarLog.AUTO}")
+        val r = CarLog.report(app)
+        assertTrue(r.contains("did connect")); assertTrue(r.contains("library root for com.google.android.projection.gearhead"))
+    }
 }

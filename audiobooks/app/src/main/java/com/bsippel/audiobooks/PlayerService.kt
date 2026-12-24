@@ -110,13 +110,15 @@ class PlayerService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaLibrarySession.Builder(this, player, object : MediaLibrarySession.Callback {
                 // Lock screen and notification: back 15 s · play/pause · ahead 15 s (no previous/next track).
-                override fun onConnect(s: MediaSession, c: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
-                    MediaSession.ConnectionResult.AcceptedResultBuilder(s)
+                override fun onConnect(s: MediaSession, c: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+                    if (c.packageName != packageName) CarLog.add(this@PlayerService, "connect ${c.packageName} (v${c.controllerVersion}, trusted ${c.isTrusted})")
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(s)
                         .setAvailablePlayerCommands(lockScreenCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS))
                         .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                             .add(BACK_15).add(AHEAD_15).build())
                         .setMediaButtonPreferences(LOCK_SCREEN_BUTTONS)
                         .build()
+                }
 
                 override fun onCustomCommand(s: MediaSession, c: MediaSession.ControllerInfo, cmd: androidx.media3.session.SessionCommand,
                                              args: android.os.Bundle): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
@@ -130,12 +132,15 @@ class PlayerService : MediaLibraryService() {
                 }
 
                 // ---- Android Auto: browse the library and play a book ----
-                override fun onGetLibraryRoot(s: MediaLibrarySession, c: MediaSession.ControllerInfo, p: LibraryParams?) =
-                    Futures.immediateFuture(LibraryResult.ofItem(CarLibrary.root(), p))
+                override fun onGetLibraryRoot(s: MediaLibrarySession, c: MediaSession.ControllerInfo, p: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> {
+                    CarLog.add(this@PlayerService, "library root for ${c.packageName}")
+                    return Futures.immediateFuture(LibraryResult.ofItem(CarLibrary.root(), p))
+                }
 
                 override fun onGetChildren(s: MediaLibrarySession, c: MediaSession.ControllerInfo, parent: String, page: Int, size: Int,
                                            p: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
                     Problems.step("Car: browse $parent")
+                    CarLog.add(this@PlayerService, "browse $parent for ${c.packageName}")
                     val all = CarLibrary.children(parent, Store.all(this@PlayerService), Settings(this@PlayerService).current) { CoverProvider.uri(this@PlayerService, it) }
                         ?: return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
                     return Futures.immediateFuture(LibraryResult.ofItemList(paged(all, page, size), p))
@@ -166,6 +171,7 @@ class PlayerService : MediaLibraryService() {
                         ?: (if (first?.requestMetadata?.searchQuery != null) book ?: lastBook() else null)
                     if (b == null || !b.ready) return super.onSetMediaItems(s, c, items, index, pos)
                     Problems.step("Car: play \"${b.title}\"")
+                    CarLog.add(this@PlayerService, "play \"${b.title}\" for ${c.packageName}")
                     return Futures.immediateFuture(queueFor(b))
                 }
 

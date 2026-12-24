@@ -205,6 +205,11 @@ class SettingsActivity : Activity() {
             Store.unignoreAll(this); Sync.now(this); build()
         }.margins(t = 8))
 
+        heading("Android Auto")
+        page.addView(text("Not showing in the car? Plug in or connect to the car, open Android Auto, then come back and copy this.", 13f, Ui.DIM))
+        page.addView(text(CarLog.all(this).lines().takeLast(5).joinToString("\n").ifBlank { "Android Auto hasn't contacted the app yet." }, 12f, Ui.DIM).margins(t = 6))
+        page.addView(flatButton("Copy Android Auto check") { Problems.copy(this, CarLog.report(this)) }.apply { layoutParams = Ui.wrap() }.margins(t = 6))
+
         heading("Problem reports")
         val reports = Problems.all(this)
         if (reports.isEmpty()) page.addView(text("None. If something goes wrong, the report shows up here to copy and paste to Claude.", 13f, Ui.DIM))

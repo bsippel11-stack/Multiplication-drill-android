@@ -89,3 +89,27 @@ object CarLibrary {
             .build()
     }
 }
+
+/** Who asked the player for what (Android Auto, the lock screen, watches), so a pasted report shows if the car ever looked. */
+object CarLog {
+    private const val MAX = 40
+    fun add(c: android.content.Context, line: String) {
+        val p = c.getSharedPreferences("carlog", 0)
+        val time = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val all = (p.getString("log", "").orEmpty().lines().filter { it.isNotBlank() } + "$time  $line").takeLast(MAX)
+        p.edit().putString("log", all.joinToString("\n")).apply()
+    }
+    fun all(c: android.content.Context): String = c.getSharedPreferences("carlog", 0).getString("log", "").orEmpty()
+    fun clear(c: android.content.Context) = c.getSharedPreferences("carlog", 0).edit().clear().apply()
+
+    const val AUTO = "com.google.android.projection.gearhead"
+
+    /** The report to paste: Android Auto's version, and the log. */
+    fun report(c: android.content.Context): String {
+        val auto = runCatching { c.packageManager.getPackageInfo(AUTO, 0).versionName }.getOrNull()
+        return Problems.report("Android Auto check", null, what = "Android Auto connection log",
+            likely = if (all(c).contains(AUTO)) "Android Auto did connect to the app (see below)."
+                else "Android Auto never asked the app for its library: it isn't letting the app in (Unknown sources / launcher), or hasn't been restarted since.",
+            extra = "Android Auto app: ${auto ?: "not found"}\nlog (oldest first):\n" + all(c).ifBlank { "(nothing yet)" })
+    }
+}
