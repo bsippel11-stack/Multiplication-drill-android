@@ -98,3 +98,4 @@ blocks, and turning the phone on each screen.
   with progress), plays a tapped book from your saved place, "play <title>" by voice, resumes the last book, and the
   15-second buttons show in the car. Covers reach Auto through a read-only `CoverProvider`. Sideloaded: turn on
   Unknown sources in Android Auto's developer settings.
+- **2.8** (20): "Correct title & series" edits the title too; a typed title is kept through lookups, and corrections made while a book is on the seedbox carry over when it downloads.

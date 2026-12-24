@@ -113,4 +113,11 @@ class PlayerLogicTest {
         val b = bk("3", "Old", "x", fixed = true)
         org.junit.Assert.assertTrue(Book.from(b.json()).seriesFixed)
     }
+
+    /** A title typed in Correct title & series sticks, and lookups leave it alone. */
+    @Test fun typedTitleIsKept() {
+        val b = Book("1", "x", false, emptyList(), "Runesmiths Awakenin", titleFixed = true)
+        org.junit.Assert.assertTrue(Book.from(b.json()).titleFixed)
+        org.junit.Assert.assertFalse(Book.from(Book("2", "x", false, emptyList(), "T").json()).titleFixed)
+    }
 }

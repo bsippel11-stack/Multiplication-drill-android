@@ -183,7 +183,7 @@ class MainActivity : Activity() {
         r.gravity = Gravity.CENTER_VERTICAL
         r.setOnLongClickListener {
             AlertDialog.Builder(this).setTitle(b.title)
-                .setItems(arrayOf("Correct series", "Open")) { _, w ->
+                .setItems(arrayOf("Correct title & series", "Open")) { _, w ->
                     if (w == 0) SeriesFix.ask(this, b) { fill() }
                     else startActivity(Intent(this, BookActivity::class.java).putExtra(BookActivity.ID, b.id))
                 }.show()

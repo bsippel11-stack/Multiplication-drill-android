@@ -98,7 +98,7 @@ class BookActivity : Activity() {
             if (Settings(this).apiKey.isBlank()) "No summary found. Add a Claude API key in Settings to look books up on the web."
             else "No summary found yet.", 14f, Ui.DIM).margins(t = 12))
 
-        page.addView(flatButton("Correct series") { SeriesFix.ask(this, b) { build() } }.apply { layoutParams = Ui.wrap() }.margins(t = 18))
+        page.addView(flatButton("Correct title & series") { SeriesFix.ask(this, b) { build() } }.apply { layoutParams = Ui.wrap() }.margins(t = 18))
         if (b.ready) page.addView(flatButton("Look up details again") { lookUp(b) }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
     }
 

@@ -196,7 +196,13 @@ object Sync {
         }
         Store.update(c, f.id) { old ->
             (old?.takeIf { it.status != Status.SERVER } ?: Book(id = f.id, remotePath = f.path, remoteIsDir = f.isDir, files = files,
-                title = f.guess.title, author = f.guess.author, series = f.guess.series, seriesNumber = f.guess.number))
+                title = f.guess.title, author = f.guess.author, series = f.guess.series, seriesNumber = f.guess.number).let { fresh ->
+                    // Corrections made while it was still on the seedbox carry over.
+                    if (old == null) fresh else fresh.copy(
+                        title = if (old.titleFixed) old.title else fresh.title, titleFixed = old.titleFixed,
+                        series = if (old.seriesFixed) old.series else fresh.series,
+                        seriesNumber = if (old.seriesFixed) old.seriesNumber else fresh.seriesNumber, seriesFixed = old.seriesFixed)
+                })
                 .copy(files = files, remotePath = f.path, remoteIsDir = f.isDir, status = Status.DOWNLOADING, torrent = torrent)
         }
         var before = 0L
@@ -415,7 +421,7 @@ object Sync {
             if (g != null) note("Google Books: ${g.title} · ${g.published}")
             fun pick(a: String?, bb: String?, keep: String) = a?.takeIf { it.isNotBlank() } ?: bb?.takeIf { it.isNotBlank() } ?: keep
             b = b.copy(
-                title = pick(info?.title, null, b.title), author = pick(info?.author, null, b.author),
+                title = if (b.titleFixed) b.title else pick(info?.title, null, b.title), author = pick(info?.author, null, b.author),
                 narrator = pick(info?.narrator, null, b.narrator.ifBlank { t.composer }),
                 series = if (info != null && !b.seriesFixed) info.series else b.series,
                 seriesNumber = if (info != null && !b.seriesFixed) info.seriesNumber else b.seriesNumber,
