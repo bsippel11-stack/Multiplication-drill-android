@@ -100,3 +100,4 @@ blocks, and turning the phone on each screen.
   Unknown sources in Android Auto's developer settings.
 - **2.8** (20): "Correct title & series" edits the title too; a typed title is kept through lookups, and corrections made while a book is on the seedbox carry over when it downloads.
 - **2.9** (21): Settings › Android Auto: a log of which apps asked the player for its library, and Copy Android Auto check (with Android Auto's version) to find why the car doesn't list the app.
+- **2.10** (22): app icon book in venom green (#9CF01C) instead of yellow.
