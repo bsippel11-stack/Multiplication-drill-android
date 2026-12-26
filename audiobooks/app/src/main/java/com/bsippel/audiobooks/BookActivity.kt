@@ -67,7 +67,8 @@ class BookActivity : Activity() {
             Problems.step("Listen")
             startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.BOOK, b.id).putExtra(PlayerActivity.DO, PlayerActivity.PLAY))
         }, Ui.weight())
-        buttons.addView(button("Delete", Ui.RED, Ui.TEXT) { askDelete(b) }.apply {
+        val kid = Family.kidNow(this)
+        if (!kid) buttons.addView(button("Delete", Ui.RED, Ui.TEXT) { askDelete(b) }.apply {
             layoutParams = Ui.weight().apply { leftMargin = dp(12) }
         })
         page.addView(buttons.margins(t = 18, b = 14))
@@ -98,7 +99,12 @@ class BookActivity : Activity() {
             if (Settings(this).apiKey.isBlank()) "No summary found. Add a Claude API key in Settings to look books up on the web."
             else "No summary found yet.", 14f, Ui.DIM).margins(t = 12))
 
+        if (kid) return
         page.addView(flatButton("Correct title & series") { SeriesFix.ask(this, b) { build() } }.apply { layoutParams = Ui.wrap() }.margins(t = 18))
+        val fam = Family.get(this)
+        page.addView(flatButton(if (b.id in fam.kidBooks) "Take off the kids' shelf" else "Put on the kids' shelf") {
+            Family.change(this) { f -> f.copy(kidBooks = if (b.id in f.kidBooks) f.kidBooks - b.id else f.kidBooks + b.id) }; build()
+        }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
         if (b.ready) page.addView(flatButton("Look up details again") { lookUp(b) }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
     }
 

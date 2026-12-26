@@ -47,7 +47,8 @@ class Settings(c: Context) {
     /** Once a book is on the phone: take its torrent out of rTorrent and delete its files on the server. */
     var cleanup: Boolean get() = p.getBoolean("cleanup", true); set(v) = p.edit().putBoolean("cleanup", v).apply()
 
-    var speed: Float get() = p.getFloat("speed", 1f); set(v) = p.edit().putFloat("speed", v).apply()
+    /** Each listener's own speed. */
+    var speed: Float get() = p.getFloat(key("speed"), 1f); set(v) = p.edit().putFloat(key("speed"), v).apply()
 
     /** Sleep timer length, minutes. */
     var sleepMinutes: Int get() = p.getInt("sleepMinutes", 30); set(v) = p.edit().putInt("sleepMinutes", v).apply()
@@ -58,7 +59,28 @@ class Settings(c: Context) {
     var autoTo: Int get() = p.getInt("autoTo", 6 * 60); set(v) = p.edit().putInt("autoTo", v).apply()
 
     /** The book playing last (for the widget and the "Continue" bar). */
-    var current: String get() = p.getString("current", "").orEmpty(); set(v) = p.edit().putString("current", v).apply()
+    var current: String get() = p.getString(key("current"), "").orEmpty(); set(v) = p.edit().putString(key("current"), v).apply()
+
+    /** Who's listening on this device now ("Brett", "Emma"); each listener has their own place in every book. */
+    val listener: String get() = p.getString("listener", null)?.takeIf { it.isNotBlank() } ?: profile.ifBlank { "Me" }
+    /** True once a listener was picked here (a new device otherwise takes the family's first listener). */
+    var listenerChosen: Boolean get() = p.contains("listener"); set(v) { if (v) p.edit().putString("listener", listener).apply() }
+    /** This device always opens as this listener ("" = not locked). */
+    var lockedListener: String get() = p.getString("lockedListener", "").orEmpty(); set(v) = p.edit().putString("lockedListener", v).apply()
+    /** Shown to other devices: "Jump to 3:12:04 from Kids tablet?" */
+    var deviceName: String get() = p.getString("deviceName", null)?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL.orEmpty().ifBlank { "another device" }
+        set(v) = p.edit().putString("deviceName", v.trim()).apply()
+
+    // Speed and the book you're on are kept per listener (before listeners: one shared value).
+    private fun key(name: String) = if (p.getBoolean("perListener", false)) "$name@$listener" else name
+
+    fun switchListener(to: String) {
+        val e = p.edit()
+        if (!p.getBoolean("perListener", false)) {
+            e.putString("current@$listener", p.getString("current", "")).putFloat("speed@$listener", p.getFloat("speed", 1f)).putBoolean("perListener", true)
+        }
+        e.putString("listener", cleanProfile(to)).commit()
+    }
 
     /** Set up from an invite: the login is never shown on this phone (Settings hides it, reports blank it out). */
     var managed: Boolean get() = p.getBoolean("managed", false); set(v) = p.edit().putBoolean("managed", v).apply()

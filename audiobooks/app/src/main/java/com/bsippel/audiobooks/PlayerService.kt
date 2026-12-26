@@ -90,6 +90,7 @@ class PlayerService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 save()
+                if (!isPlaying) ProgressSync.soon(this@PlayerService, force = true)
                 if (isPlaying) { autoSleep(); main.removeCallbacks(tick); main.postDelayed(tick, TICK_MS) }
                 changed()
             }
@@ -141,7 +142,7 @@ class PlayerService : MediaLibraryService() {
                                            p: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
                     Problems.step("Car: browse $parent")
                     CarLog.add(this@PlayerService, "browse $parent for ${c.packageName}")
-                    val all = CarLibrary.children(parent, Store.all(this@PlayerService), Settings(this@PlayerService).current) { CoverProvider.uri(this@PlayerService, it) }
+                    val all = CarLibrary.children(parent, Family.visible(this@PlayerService, Store.all(this@PlayerService)), Settings(this@PlayerService).current) { CoverProvider.uri(this@PlayerService, it) }
                         ?: return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
                     return Futures.immediateFuture(LibraryResult.ofItemList(paged(all, page, size), p))
                 }
@@ -153,13 +154,13 @@ class PlayerService : MediaLibraryService() {
                 }
 
                 override fun onSearch(s: MediaLibrarySession, c: MediaSession.ControllerInfo, q: String, p: LibraryParams?): ListenableFuture<LibraryResult<Void>> {
-                    s.notifySearchResultChanged(c, q, CarLibrary.search(q, Store.all(this@PlayerService)).size, p)
+                    s.notifySearchResultChanged(c, q, CarLibrary.search(q, Family.visible(this@PlayerService, Store.all(this@PlayerService))).size, p)
                     return Futures.immediateFuture(LibraryResult.ofVoid())
                 }
 
                 override fun onGetSearchResult(s: MediaLibrarySession, c: MediaSession.ControllerInfo, q: String, page: Int, size: Int,
                                                p: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
-                    Futures.immediateFuture(LibraryResult.ofItemList(paged(CarLibrary.search(q, Store.all(this@PlayerService))
+                    Futures.immediateFuture(LibraryResult.ofItemList(paged(CarLibrary.search(q, Family.visible(this@PlayerService, Store.all(this@PlayerService)))
                         .map { CarLibrary.book(it, CoverProvider.uri(this@PlayerService, it)) }, page, size), p))
 
                 /** A book tapped in the car (or "play <title>" by voice): load it at your saved place. */
@@ -167,7 +168,7 @@ class PlayerService : MediaLibraryService() {
                                              pos: Long): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                     val first = items.getOrNull(index.coerceAtLeast(0)) ?: items.firstOrNull()
                     val b = first?.mediaId?.let { CarLibrary.bookId(it) }?.let { Store.get(this@PlayerService, it) }
-                        ?: first?.requestMetadata?.searchQuery?.let { CarLibrary.search(it, Store.all(this@PlayerService)).firstOrNull() }
+                        ?: first?.requestMetadata?.searchQuery?.let { CarLibrary.search(it, Family.visible(this@PlayerService, Store.all(this@PlayerService))).firstOrNull() }
                         ?: (if (first?.requestMetadata?.searchQuery != null) book ?: lastBook() else null)
                     if (b == null || !b.ready) return super.onSetMediaItems(s, c, items, index, pos)
                     Problems.step("Car: play \"${b.title}\"")
@@ -263,6 +264,23 @@ class PlayerService : MediaLibraryService() {
         changed()
     }
 
+    /** Loads [b] as it is in the library now (another device's place, or another listener's), without saving over it. */
+    fun adopt(b: Book) {
+        if (player.isPlaying && book?.id == b.id) return
+        book = null
+        if (b.ready) load(b, play = false) else unload()
+    }
+
+    /** Another listener took over: their book and speed. */
+    fun listenerChanged() {
+        val s = Settings(this)
+        timer.cancel(); stopFlip(); player.volume = 1f
+        player.setPlaybackSpeed(s.speed)
+        book = null
+        val b = s.current.takeIf { it.isNotBlank() }?.let { Store.get(this, it) }?.takeIf { it.ready }
+        if (b != null) load(b, play = false) else { player.stop(); player.clearMediaItems(); changed() }
+    }
+
     /** Stops and forgets the book (it's being deleted). */
     fun unload() {
         save()
@@ -329,10 +347,12 @@ class PlayerService : MediaLibraryService() {
 
     private var lastTick = 0L
     private var lastSave = 0L
+    private var lastPush = System.currentTimeMillis()
     private val tick = object : Runnable {
         override fun run() {
             val now = System.currentTimeMillis()
             if (now - lastSave >= SAVE_MS) { lastSave = now; save() }
+            if (now - lastPush >= PUSH_MS) { lastPush = now; ProgressSync.soon(this@PlayerService, force = true) }
             if (player.isPlaying) {
                 val ms = if (lastTick == 0L) TICK_MS else (now - lastTick).coerceIn(0, 5000)
                 if (timer.tick(ms)) {
@@ -397,6 +417,8 @@ class PlayerService : MediaLibraryService() {
         const val SKIP_MS = 15_000L
         const val TICK_MS = 1000L
         const val SAVE_MS = 5000L
+        /** While playing, the listener's place goes to the seedbox this often (and whenever you pause). */
+        const val PUSH_MS = 5 * 60_000L
         /** The running service, if any (same process). */
         @Volatile var live: PlayerService? = null
             private set

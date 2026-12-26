@@ -19,6 +19,7 @@ import com.bsippel.audiobooks.Ui.column
 import com.bsippel.audiobooks.Ui.dark
 import com.bsippel.audiobooks.Ui.flatButton
 import com.bsippel.audiobooks.Ui.margins
+import com.bsippel.audiobooks.Ui.row
 import com.bsippel.audiobooks.Ui.text
 import kotlin.concurrent.thread
 
@@ -204,6 +205,63 @@ class SettingsActivity : Activity() {
         if (Store.ignored(this).isNotEmpty()) page.addView(flatButton("Download again the books deleted from the phone only (${Store.ignored(this).size})") {
             Store.unignoreAll(this); Sync.now(this); build()
         }.margins(t = 8))
+
+        heading("Listeners")
+        page.addView(text("Each listener has their own place in every book, kept in step on all your devices through the seedbox. " +
+            "Kids see only the kids' shelf (press and hold a series, or open a book, to put it there).", 13f, Ui.DIM))
+        val fam = Family.get(this)
+        fam.listeners.forEach { name ->
+            val r = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+            r.addView(text(Family.show(name) + (if (name == s.listener) "  · listening here" else ""), 16f,
+                if (name == s.listener) Ui.ACCENT else Ui.TEXT, name == s.listener), Ui.weight())
+            r.addView(Switch(this).apply {
+                text = "Kid "; isChecked = fam.isKid(name); setTextColor(Ui.DIM)
+                setOnCheckedChangeListener { _, on ->
+                    Family.change(this@SettingsActivity) { f -> f.copy(kids = if (on) f.kids + name else f.kids - name) }
+                    if (on && Family.get(this@SettingsActivity).pinHash.isBlank()) Pin.set(this@SettingsActivity) { build() } else build()
+                }
+            })
+            if (name != s.listener && fam.listeners.size > 1) r.addView(flatButton("✕") {
+                AlertDialog.Builder(this).setTitle("Remove ${Family.show(name)}?")
+                    .setMessage("Their places in books stay on the seedbox; add them again to get them back.")
+                    .setPositiveButton("Remove") { _, _ ->
+                        Family.change(this) { f -> f.copy(listeners = f.listeners - name, kids = f.kids - name) }
+                        if (s.lockedListener == name) s.lockedListener = ""
+                        build()
+                    }.setNegativeButton("Cancel", null).show()
+            }.margins(l = 8))
+            page.addView(r.margins(t = 6))
+        }
+        page.addView(flatButton("+  Add a listener") { ListenerPicker.add(this) { build() } }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
+
+        page.addView(text("Lock this device to", 13f, Ui.DIM).margins(t = 14))
+        val lockSpin = Spinner(this)
+        val lockOpts = listOf("") + fam.listeners
+        choices(lockSpin, lockOpts.map { if (it.isBlank()) "Not locked (anyone can switch)" else Family.show(it) })
+        lockSpin.setSelection(lockOpts.indexOf(s.lockedListener).coerceAtLeast(0))
+        lockSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) {
+                val to = lockOpts[pos]
+                if (to == s.lockedListener) return
+                s.lockedListener = to
+                if (to.isNotBlank()) Listeners.switchTo(this@SettingsActivity, to)
+                Problems.step("Lock device to ${to.ifBlank { "nobody" }}")
+                build()
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        page.addView(lockSpin)
+        page.addView(text("For a kid's tablet: it always opens as them, with no switching.", 12f, Ui.DIM))
+
+        val dev = field("This device's name (shown on your other devices)", s.deviceName)
+        page.addView(flatButton(if (fam.pinHash.isBlank()) "Set a parent PIN" else "Change the parent PIN") { Pin.set(this) { build() } }
+            .apply { layoutParams = Ui.wrap() }.margins(t = 10))
+        page.addView(button("Save and sync progress now") {
+            s.deviceName = dev.text.toString()
+            ProgressSync.soon(this, force = true)
+            Toast.makeText(this, "Syncing listening progress…", Toast.LENGTH_SHORT).show()
+        }.margins(t = 10))
+        if (ProgressSync.last.isNotBlank()) page.addView(text(ProgressSync.last, 12f, Ui.DIM).margins(t = 4))
 
         heading("Android Auto")
         page.addView(text("Not showing in the car? Plug in or connect to the car, open Android Auto, then come back and copy this.", 13f, Ui.DIM))

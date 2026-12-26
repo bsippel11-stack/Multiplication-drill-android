@@ -110,6 +110,7 @@ object Sync {
             Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
                 note("connected")
                 val (all, others) = listBooks(server, s, ::note)
+                runCatching { ProgressSync.run(c, server, ::note) }.onFailure { note("listening progress: couldn't sync: ${it.message}") }
                 val (scanFound, scanBusy) = Scan.books(s.scanFolder, all, System.currentTimeMillis() / 1000)
                 // rTorrent says exactly which downloads are finished; without it, "no change for 10 minutes" decides.
                 val rt = runCatching { RTorrent.connect(server, s, ::note) }.getOrNull()

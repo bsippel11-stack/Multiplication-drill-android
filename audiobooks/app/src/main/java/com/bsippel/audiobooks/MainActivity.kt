@@ -25,6 +25,9 @@ import com.bsippel.audiobooks.Ui.text
 /** The library: books grouped by series, a "continue" bar, and Sync / Settings. */
 class MainActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var who: TextView
+    private lateinit var addButton: android.view.View
+    private lateinit var settingsButton: android.view.View
     private lateinit var list: LinearLayout
     private val main = Handler(Looper.getMainLooper())
     private var pending = false
@@ -40,16 +43,27 @@ class MainActivity : Activity() {
         val page = column(14)
         val top = row()
         top.addView(text("Audiobooks", 24f, bold = true).apply { maxLines = 1 }, Ui.weight())
-        top.addView(flatButton("⟳ Sync") { Problems.step("Sync now"); Sync.now(this); status.text = "Starting…" }.apply {
-            setOnLongClickListener { askCheckEvery(); true }
+        top.addView(flatButton("⟳ Sync") { Problems.step("Sync now"); Sync.now(this); ProgressSync.soon(this, force = true); status.text = "Starting…" }.apply {
+            setOnLongClickListener { if (!Family.kidNow(this@MainActivity)) askCheckEvery(); true }
         })
-        top.addView(flatButton("+") { askAdd() }.margins(l = 8).apply {
+        addButton = flatButton("+") { askAdd() }.margins(l = 8)
+        top.addView(addButton.apply {
             layoutParams = LinearLayout.LayoutParams(dp(52), LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) }
         })
-        top.addView(flatButton("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) }.margins(l = 8).apply {
+        settingsButton = flatButton("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) }.margins(l = 8)
+        top.addView(settingsButton.apply {
             layoutParams = LinearLayout.LayoutParams(dp(52), LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) }
         })
         page.addView(top)
+        // Who's listening: tap to switch; press and hold for Settings with the parent PIN (kids' devices).
+        who = text("", 15f, Ui.ACCENT, true).apply {
+            setPadding(0, dp(6), dp(12), dp(2))
+            setOnClickListener { ListenerPicker.show(this@MainActivity) { fill() } }
+            setOnLongClickListener {
+                Pin.ask(this@MainActivity, "Open Settings?") { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }; true
+            }
+        }
+        page.addView(who, Ui.wrap())
         status = text("", 13f, Ui.DIM).apply { setOnClickListener { syncDetails() } }
         page.addView(status.margins(t = 4, b = 8))
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -69,12 +83,15 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Settings(this).lockedListener.takeIf { it.isNotBlank() && it != Settings(this).listener }?.let { Listeners.switchTo(this, it) }
+        ProgressSync.shown(this)
         Store.listen(refresh); Sync.listen(refresh); PlayerService.live?.listen(refresh)
         fill()
     }
 
     override fun onPause() {
         super.onPause()
+        ProgressSync.hidden(this)
         Store.unlisten(refresh); Sync.unlisten(refresh); PlayerService.live?.unlisten(refresh)
     }
 
@@ -91,7 +108,15 @@ class MainActivity : Activity() {
         status.text = Sync.status.ifBlank { Sync.last.ifBlank { if (s.serverSet) "Checks the server ${Settings.checkLabel(s.checkMinutes).lowercase()}" else "" } }
         status.setTextColor(if (Sync.lastError != null && Sync.status.isBlank()) Ui.RED else Ui.DIM)
         list.removeAllViews()
-        val books = Store.all(this)
+        val fam = Family.get(this)
+        val kid = fam.isKid(s.listener)
+        who.text = (if (s.lockedListener.isNotBlank()) "🔒 " else "🎧 ") + Family.show(s.listener) + (if (kid) " (kid)" else "") +
+            if (s.lockedListener.isBlank()) "  ▾" else ""
+        addButton.visibility = if (kid) android.view.View.GONE else android.view.View.VISIBLE
+        settingsButton.visibility = addButton.visibility
+        val books = Family.visible(this, Store.all(this))
+        if (kid && books.isEmpty()) list.addView(text("Nothing on the kids' shelf yet. A grown-up can add books: open a book and tap " +
+            "Put on the kids' shelf, or press and hold a series.", 15f, Ui.DIM).margins(b = 12))
         if (!s.serverSet) {
             val c = card()
             c.addView(text("Connect your server", 18f, bold = true))
@@ -102,7 +127,7 @@ class MainActivity : Activity() {
         }
         // Continue listening.
         val cur = PlayerService.live?.book ?: s.current.takeIf { it.isNotBlank() }?.let { Store.get(this, it) }
-        if (cur != null && cur.ready) {
+        if (cur != null && cur.ready && books.any { it.id == cur.id }) {
             val c = card()
             val r = row()
             r.addView(coverView(cur, 56))
@@ -120,7 +145,7 @@ class MainActivity : Activity() {
             c.setOnClickListener { startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.BOOK, cur.id)) }
             list.addView(c.margins(b = 14))
         }
-        if (books.isEmpty() && s.serverSet) list.addView(text("No books yet. New ones on the server download here by themselves.", 15f, Ui.DIM))
+        if (books.isEmpty() && s.serverSet && !kid) list.addView(text("No books yet. New ones on the server download here by themselves.", 15f, Ui.DIM))
         for (shelf in Shelves.group(books)) {
             if (shelf.name == "Books") {
                 list.addView(text(shelf.name, 20f, bold = true).margins(t = 14, b = 6))
@@ -134,6 +159,17 @@ class MainActivity : Activity() {
                 if (!openSeries.add(key)) openSeries.remove(key)
                 Problems.step((if (key in openSeries) "Open" else "Fold") + " series ${shelf.name}")
                 fill()
+            }.apply {
+                if (!kid) setOnLongClickListener {
+                    val names = shelf.books.map { it.series.trim().lowercase() }.filter { it.isNotBlank() }.toSet() + key
+                    val on = names.any { it in fam.kidSeries }
+                    AlertDialog.Builder(this@MainActivity).setTitle(shelf.name)
+                        .setItems(arrayOf(if (on) "Take the series off the kids' shelf" else "Put the series on the kids' shelf")) { _, _ ->
+                            Family.change(this@MainActivity) { f -> f.copy(kidSeries = if (on) f.kidSeries - names else f.kidSeries + names) }
+                            fill()
+                        }.show()
+                    true
+                }
             }.margins(t = 6, b = 8))
             if (isOpen) shelf.books.forEach { list.addView(tile(it).margins(l = 16, b = 8)) }
         }
@@ -182,10 +218,15 @@ class MainActivity : Activity() {
         r.addView(t, Ui.weight())
         r.gravity = Gravity.CENTER_VERTICAL
         r.setOnLongClickListener {
+            if (Family.kidNow(this)) return@setOnLongClickListener true
+            val onShelf = b.id in Family.get(this).kidBooks
             AlertDialog.Builder(this).setTitle(b.title)
-                .setItems(arrayOf("Correct title & series", "Open")) { _, w ->
-                    if (w == 0) SeriesFix.ask(this, b) { fill() }
-                    else startActivity(Intent(this, BookActivity::class.java).putExtra(BookActivity.ID, b.id))
+                .setItems(arrayOf("Correct title & series", if (onShelf) "Take off the kids' shelf" else "Put on the kids' shelf", "Open")) { _, w ->
+                    when (w) {
+                        0 -> SeriesFix.ask(this, b) { fill() }
+                        1 -> { Family.change(this) { f -> f.copy(kidBooks = if (onShelf) f.kidBooks - b.id else f.kidBooks + b.id) }; fill() }
+                        else -> startActivity(Intent(this, BookActivity::class.java).putExtra(BookActivity.ID, b.id))
+                    }
                 }.show()
             true
         }

@@ -83,8 +83,8 @@ class PlayerActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); take(intent); if (svc != null) act() }
 
-    override fun onResume() { super.onResume(); main.post(ticker) }
-    override fun onPause() { super.onPause(); main.removeCallbacks(ticker) }
+    override fun onResume() { super.onResume(); main.post(ticker); ProgressSync.shown(this) }
+    override fun onPause() { super.onPause(); main.removeCallbacks(ticker); ProgressSync.hidden(this) }
 
     override fun onDestroy() {
         svc?.unlisten(onChange)
@@ -132,7 +132,6 @@ class PlayerActivity : Activity() {
     private fun build() {
         val page = column(20).apply { gravity = Gravity.CENTER_HORIZONTAL }
         val top = row()
-        top.addView(text("⌄", 28f, Ui.DIM).apply { setPadding(dp(4), 0, dp(16), 0); setOnClickListener { finish() } })
         top.addView(View(this), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
         top.addView(text("Library", 15f, Ui.DIM).apply {
             setOnClickListener { startActivity(Intent(this@PlayerActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)); finish() }

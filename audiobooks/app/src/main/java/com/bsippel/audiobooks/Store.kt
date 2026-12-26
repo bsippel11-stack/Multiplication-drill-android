@@ -72,6 +72,16 @@ object Store {
         return result
     }
 
+    /** Changes every book at once (one save). */
+    fun updateAll(c: Context, change: (Book) -> Book) {
+        synchronized(lock) {
+            val map = load(c)
+            map.keys.toList().forEach { id -> map[id] = change(map.getValue(id)) }
+            save(c, map)
+        }
+        changed()
+    }
+
     fun put(c: Context, b: Book) { update(c, b.id) { b } }
 
     fun remove(c: Context, id: String) {

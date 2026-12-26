@@ -101,3 +101,10 @@ blocks, and turning the phone on each screen.
 - **2.8** (20): "Correct title & series" edits the title too; a typed title is kept through lookups, and corrections made while a book is on the seedbox carry over when it downloads.
 - **2.9** (21): Settings › Android Auto: a log of which apps asked the player for its library, and Copy Android Auto check (with Android Auto's version) to find why the car doesn't list the app.
 - **2.10** (22): app icon book in venom green (#9CF01C) instead of yellow.
+- **3.0** (23): listeners. Each listener (inside a profile) has their own place, finished marks, speed and current book;
+  "🎧 Name ▾" on the library switches. Places sync across devices through the seedbox
+  (`<profile folder>/.audiobooks-listeners/<name>.json`, newest per book wins; the book loaded here asks "Jump there?").
+  `family.json` holds the listeners, kids, parent PIN (hashed) and the kids' shelf. Kid listeners see only the kids'
+  shelf, no Settings / + / Delete / edits; the PIN guards switching back and Settings (press and hold the name).
+  Settings › Listeners: add/remove, Kid switch, lock this device to a listener, device name, parent PIN, sync now.
+  New devices take the family's first listener. The player's ⌄ is gone.
