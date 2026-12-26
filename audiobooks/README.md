@@ -108,3 +108,4 @@ blocks, and turning the phone on each screen.
   shelf, no Settings / + / Delete / edits; the PIN guards switching back and Settings (press and hold the name).
   Settings › Listeners: add/remove, Kid switch, lock this device to a listener, device name, parent PIN, sync now.
   New devices take the family's first listener. The player's ⌄ is gone.
+- **3.0.1** (24): Settings › Listeners: the ✕ button no longer squeezes listener names to nothing (layout test at Brett's phone size).

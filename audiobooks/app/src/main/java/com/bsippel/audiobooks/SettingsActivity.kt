@@ -17,6 +17,7 @@ import com.bsippel.audiobooks.Ui.card
 import com.bsippel.audiobooks.Ui.choices
 import com.bsippel.audiobooks.Ui.column
 import com.bsippel.audiobooks.Ui.dark
+import com.bsippel.audiobooks.Ui.dp
 import com.bsippel.audiobooks.Ui.flatButton
 import com.bsippel.audiobooks.Ui.margins
 import com.bsippel.audiobooks.Ui.row
@@ -229,7 +230,7 @@ class SettingsActivity : Activity() {
                         if (s.lockedListener == name) s.lockedListener = ""
                         build()
                     }.setNegativeButton("Cancel", null).show()
-            }.margins(l = 8))
+            }.apply { setPadding(0, 0, 0, 0); layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(8) } })
             page.addView(r.margins(t = 6))
         }
         page.addView(flatButton("+  Add a listener") { ListenerPicker.add(this) { build() } }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
