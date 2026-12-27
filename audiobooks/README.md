@@ -116,3 +116,6 @@ blocks, and turning the phone on each screen.
   the next sync once credit is added. New Settings switch "Use Google Books only (skip Claude)" for testing without
   spending API credit; the key stays saved. ("credit balance too low" was why no summaries pulled: the API account
   was out of credit, not an app bug.)
+- **3.2** (27): invites now carry "Also show books in the main folder", so a new device set up from an invite sees the
+  same library (fixes a new device scanning only the profile subfolder). Book page kid control relabelled "Mark as a
+  kids' book" / "Remove from kids' books" with a clear "A kids' book" / "Not a kids' book" status.

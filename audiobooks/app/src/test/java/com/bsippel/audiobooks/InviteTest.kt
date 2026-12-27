@@ -19,7 +19,7 @@ class InviteTest {
         val app = RuntimeEnvironment.getApplication()
         val mine = Settings(app).apply {
             host = "box.example"; user = "brett"; password = "hunter2-secret"; apiKey = "sk-ant-api03-mine"
-            rtSocket = "/home/brett/.config/rtorrent/rtorrent.sock"; rtWatch = "/home/brett/watch"; profile = "Brett"
+            rtSocket = "/home/brett/.config/rtorrent/rtorrent.sock"; rtWatch = "/home/brett/watch"; profile = "Brett"; includeMain = true
         }
         val pass = Invite.newPassphrase()
         assertTrue(pass.matches(Regex("[a-z2-9]{4}(-[a-z2-9]{4}){3}")))
@@ -36,6 +36,7 @@ class InviteTest {
         assertEquals("/home/brett/watch", friend.rtWatch)
         assertEquals("", friend.apiKey)
         assertEquals("downloads/rtorrent/Mike", friend.booksFolder)
+        assertTrue("includeMain carries through the invite", friend.includeMain)
 
         try { Invite.unlock(file, "wrong-pass-1234"); fail() } catch (e: Invite.WrongPassphrase) {}
         try { Invite.unlock("just some text", pass); fail() } catch (e: Invite.NotAnInvite) {}

@@ -102,9 +102,13 @@ class BookActivity : Activity() {
         if (kid) return
         page.addView(flatButton("Correct title & series") { SeriesFix.ask(this, b) { build() } }.apply { layoutParams = Ui.wrap() }.margins(t = 18))
         val fam = Family.get(this)
-        page.addView(flatButton(if (b.id in fam.kidBooks) "Take off the kids' shelf" else "Put on the kids' shelf") {
+        val onShelf = b.id in fam.kidBooks || b.series.isNotBlank() && b.series.trim().lowercase() in fam.kidSeries
+        page.addView(text(if (onShelf) "\u2713 A kids' book" else "Not a kids' book", 14f, if (onShelf) Ui.ACCENT else Ui.DIM).margins(t = 14))
+        page.addView(flatButton(if (b.id in fam.kidBooks) "Remove from kids' books" else "Mark as a kids' book") {
             Family.change(this) { f -> f.copy(kidBooks = if (b.id in f.kidBooks) f.kidBooks - b.id else f.kidBooks + b.id) }; build()
-        }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
+        }.apply { layoutParams = Ui.wrap() }.margins(t = 4))
+        if (b.id !in fam.kidBooks && b.series.isNotBlank() && b.series.trim().lowercase() in fam.kidSeries)
+            page.addView(text("On the kids' shelf because the whole series is. Press and hold the series in the library to change that.", 12f, Ui.DIM).margins(t = 2))
         if (b.ready) page.addView(flatButton("Look up details again") { lookUp(b) }.apply { layoutParams = Ui.wrap() }.margins(t = 8))
     }
 
