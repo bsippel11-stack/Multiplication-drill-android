@@ -188,6 +188,21 @@ object Sync {
 
     fun percent(done: Long, of: Long) = if (of <= 0) "" else "${(done * 100 / of).coerceIn(0, 100)}%"
 
+    /** Ready books on the phone with no summary yet (what "Look up missing details" would fetch). */
+    fun missingDetails(c: Context) = Store.all(c).filter { it.ready && it.summary.isBlank() }
+
+    /**
+     * Looks up again every ready book that has no summary (Claude with your key, else Google Books), then checks the
+     * server so the lookups run. Returns how many it will try.
+     */
+    fun lookUpMissing(c: Context): Int {
+        val todo = missingDetails(c)
+        Problems.step("Look up missing details: ${todo.size}")
+        todo.forEach { b -> Store.update(c, b.id) { it?.copy(lookedUp = false) } }
+        if (todo.isNotEmpty()) now(c)
+        return todo.size
+    }
+
     /** Downloads every file of [f]; big ones in several pieces at once (Settings › Download connections). */
     private fun fetch(c: Context, server: Server, open: () -> Server, f: Found, s: Settings, torrent: String, progress: (Long) -> Unit) {
         val dir = Store.folder(c, f.id)

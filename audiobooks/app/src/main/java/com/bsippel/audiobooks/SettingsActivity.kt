@@ -189,14 +189,22 @@ class SettingsActivity : Activity() {
             val newKey = key.text.toString().trim()
             if (newKey != s.apiKey) {
                 s.apiKey = newKey
-                // Look up again the books that only got Google Books' details.
-                Store.all(this).filter { it.ready && it.lookedUp && it.series.isBlank() }.forEach { b ->
+                // Look up again every book that still has no summary, so the new key fills them in.
+                Store.all(this).filter { it.ready && it.summary.isBlank() }.forEach { b ->
                     Store.update(this, b.id) { it?.copy(lookedUp = false) }
                 }
                 if (newKey.isNotBlank()) Sync.now(this)
             }
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
         }.margins(t = 10))
+        val missing = Sync.missingDetails(this).size
+        if (missing > 0) {
+            page.addView(text("$missing book${if (missing == 1) " has" else "s have"} no summary yet.", 13f, Ui.DIM).margins(t = 10))
+            page.addView(flatButton("Look up missing details now") {
+                val n = Sync.lookUpMissing(this)
+                Toast.makeText(this, if (s.apiKey.isBlank()) "Looking up $n with Google Books (add a Claude key for more)" else "Looking up $n with Claude…", Toast.LENGTH_LONG).show()
+            }.apply { layoutParams = Ui.wrap() }.margins(t = 6))
+        }
 
         heading("Setup & permissions")
         page.addView(flatButton("Notifications, battery, file access…") { startActivity(Intent(this, SetupActivity::class.java)) }.margins(t = 6))

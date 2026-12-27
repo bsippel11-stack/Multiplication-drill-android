@@ -109,3 +109,6 @@ blocks, and turning the phone on each screen.
   Settings › Listeners: add/remove, Kid switch, lock this device to a listener, device name, parent PIN, sync now.
   New devices take the family's first listener. The player's ⌄ is gone.
 - **3.0.1** (24): Settings › Listeners: the ✕ button no longer squeezes listener names to nothing (layout test at Brett's phone size).
+- **3.0.2** (25): fix summaries not filling in. Saving a Claude key now re-looks-up every book missing a summary
+  (before: only books with a blank series, so books that got a series from the filename were skipped). New Settings
+  button "Look up missing details now" with a count, using Claude if a key is set, else Google Books.
