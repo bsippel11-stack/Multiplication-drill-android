@@ -176,6 +176,17 @@ class SettingsActivity : Activity() {
         page.addView(text("With your Claude API key the app searches the web for each new book's series, published date, " +
             "publisher's summary and cover. Without it, it uses Google Books (less complete).", 13f, Ui.DIM))
         val key = field("Claude API key", s.apiKey, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, "sk-ant-…")
+        page.addView(Switch(this).apply {
+            text = "Use Google Books only (skip Claude)"; isChecked = s.googleOnly; setTextColor(Ui.TEXT)
+            setOnCheckedChangeListener { _, on ->
+                s.googleOnly = on
+                // Take effect now: let books without a summary be looked up again.
+                Store.all(this@SettingsActivity).filter { it.ready && it.summary.isBlank() }.forEach { b -> Store.update(this@SettingsActivity, b.id) { it?.copy(lookedUp = false) } }
+                build()
+            }
+        }.margins(t = 8))
+        if (s.googleOnly) page.addView(text("Claude is off. New books (and Look up missing details) use Google Books only, " +
+            "so niche titles may get no summary. Your key stays saved.", 12f, Ui.DIM))
         val models = Lookup.MODELS
         val mSpin = Spinner(this)
         choices(mSpin, models.map { it.second })
@@ -202,7 +213,7 @@ class SettingsActivity : Activity() {
             page.addView(text("$missing book${if (missing == 1) " has" else "s have"} no summary yet.", 13f, Ui.DIM).margins(t = 10))
             page.addView(flatButton("Look up missing details now") {
                 val n = Sync.lookUpMissing(this)
-                Toast.makeText(this, if (s.apiKey.isBlank()) "Looking up $n with Google Books (add a Claude key for more)" else "Looking up $n with Claude…", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, if (s.apiKey.isBlank() || s.googleOnly) "Looking up $n with Google Books" else "Looking up $n with Claude…", Toast.LENGTH_LONG).show()
             }.apply { layoutParams = Ui.wrap() }.margins(t = 6))
         }
 

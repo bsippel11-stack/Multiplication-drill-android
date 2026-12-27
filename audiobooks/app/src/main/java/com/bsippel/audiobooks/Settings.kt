@@ -17,6 +17,8 @@ class Settings(c: Context) {
 
     var apiKey: String get() = p.getString("apiKey", "").orEmpty(); set(v) = p.edit().putString("apiKey", v.trim()).apply()
     var model: String get() = p.getString("model", Lookup.DEFAULT_MODEL).orEmpty(); set(v) = p.edit().putString("model", v).apply()
+    /** For testing: skip Claude and use only Google Books, even with a key saved. */
+    var googleOnly: Boolean get() = p.getBoolean("googleOnly", false); set(v) = p.edit().putBoolean("googleOnly", v).apply()
 
     /** How often to check the server, in minutes; 0 = only when you tap Sync. */
     var checkMinutes: Int get() = p.getInt("checkMinutes", 15); set(v) = p.edit().putInt("checkMinutes", v).apply()

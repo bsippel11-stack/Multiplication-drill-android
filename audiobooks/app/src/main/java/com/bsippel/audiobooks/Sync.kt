@@ -172,6 +172,20 @@ object Sync {
     }
 
     /** Problems.why, plus the server's own errors. */
+    /**
+     * After a failed Claude lookup, should the book be marked looked-up so sync stops retrying it?
+     * Out of credit (and rate limits, timeouts, no internet) get better on their own, so no — the next sync tries again.
+     * A genuinely malformed request (bad model, etc.) won't improve by asking again, so yes.
+     */
+    /** Whether a lookup uses Claude: a key is saved and the Google-Books-only test switch is off. */
+    fun usesClaude(s: Settings) = s.apiKey.isNotBlank() && !s.googleOnly
+
+    fun latchAfter(e: Throwable): Boolean {
+        val m = generateSequence(e) { it.cause }.joinToString(" ") { it.message.orEmpty() }
+        if ("credit balance" in m) return false
+        return e is com.anthropic.errors.BadRequestException
+    }
+
     fun why(e: Throwable): String {
         val m = generateSequence(e) { it.cause }.joinToString(" ") { it.message.orEmpty() }
         return when {
@@ -422,13 +436,14 @@ object Sync {
                 appendLine("Length: ${offset / 3_600_000} h ${offset / 60_000 % 60} min")
             }
             var info: Lookup.Info? = null
-            // Done for good once Claude answers, or when there's no key (Google Books only; adding a key asks again).
-            var done = s.apiKey.isBlank()
-            if (s.apiKey.isNotBlank()) {
+            val useClaude = usesClaude(s)
+            // Done for good once Claude answers; with Google Books only, one pass is all there is.
+            var done = !useClaude
+            if (useClaude) {
                 info = runCatching { Lookup.claude(s.apiKey, s.model, about) }.onFailure {
                     note("Claude lookup failed: ${it.javaClass.simpleName}: ${it.message}")
                     Problems.save(c, Problems.report("Looking up \"${book.title}\" with Claude", it, extra = Lookup.lastReport))
-                    done = it is com.anthropic.errors.BadRequestException // a bad request won't get better by asking again
+                    done = latchAfter(it) // out of credit will work once you add credit, so don't latch those
                 }.getOrNull()
                 if (info != null) done = true
                 note("Claude: ${info?.let { "${it.title} · ${it.series} #${it.seriesNumber} · ${it.published}" } ?: "nothing"}")

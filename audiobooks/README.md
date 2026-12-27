@@ -112,3 +112,7 @@ blocks, and turning the phone on each screen.
 - **3.0.2** (25): fix summaries not filling in. Saving a Claude key now re-looks-up every book missing a summary
   (before: only books with a blank series, so books that got a series from the filename were skipped). New Settings
   button "Look up missing details now" with a count, using Claude if a key is set, else Google Books.
+- **3.1** (26): out-of-credit (and timeouts / no internet) no longer latch a book as looked-up, so lookups retry on
+  the next sync once credit is added. New Settings switch "Use Google Books only (skip Claude)" for testing without
+  spending API credit; the key stays saved. ("credit balance too low" was why no summaries pulled: the API account
+  was out of credit, not an app bug.)
