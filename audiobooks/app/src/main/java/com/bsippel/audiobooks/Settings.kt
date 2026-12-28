@@ -49,8 +49,8 @@ class Settings(c: Context) {
     var rtPassword: String get() = p.getString("rtPassword", "").orEmpty(); set(v) = p.edit().putString("rtPassword", clean(v)).apply()
     /** rTorrent's watch folder: .torrent files put here start downloading. Found in rtorrent.rc if blank. */
     var rtWatch: String get() = p.getString("rtWatch", "").orEmpty(); set(v) = p.edit().putString("rtWatch", clean(v).trimEnd('/')).apply()
-    /** Once a book is on the phone: take its torrent out of rTorrent and delete its files on the server. */
-    var cleanup: Boolean get() = p.getBoolean("cleanup", true); set(v) = p.edit().putBoolean("cleanup", v).apply()
+    /** Once a book is on the phone: take its torrent out of rTorrent and delete its files on the server. Off by default — it removes your seedbox copy and stops seeding. */
+    var cleanup: Boolean get() = p.getBoolean("cleanup", false); set(v) = p.edit().putBoolean("cleanup", v).apply()
 
     /** Each listener's own speed. */
     var speed: Float get() = p.getFloat(key("speed"), 1f); set(v) = p.edit().putFloat(key("speed"), v).apply()

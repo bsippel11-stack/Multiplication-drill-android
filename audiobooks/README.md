@@ -129,3 +129,6 @@ blocks, and turning the phone on each screen.
 - **3.5** (30): the speed test now finds a file to measure even when your books are in the main folder (it falls back
   from your profile folder to the whole downloads folder), and when it can't find one it shows exactly which folders it
   looked in and how many audio files it saw, with Copy details.
+- **3.6** (31): seedbox clean-up is now OFF by default and never flips silently. It deleted a book's files from the
+  seedbox (and stopped seeding) once the book was on the phone — which also left new devices with nothing to download.
+  Renamed to "Delete each book from the seedbox after it downloads" with a confirm dialog before you can turn it on.

@@ -146,11 +146,23 @@ class SettingsActivity : Activity() {
             val watch = field("Watch folder for .torrent files", s.rtWatch, hint = "found automatically")
             listOf(sock, rtUser, rtPass, watch)
         }
-        page.addView(Switch(this).apply {
-            text = "Clean up the server after a book is on the phone"; isChecked = s.cleanup; setTextColor(Ui.TEXT)
-            setOnCheckedChangeListener { _, on -> s.cleanup = on }
+        val cleanupSwitch = Switch(this)
+        page.addView(cleanupSwitch.apply {
+            text = "Delete each book from the seedbox after it downloads"; isChecked = s.cleanup; setTextColor(Ui.TEXT)
+            setOnCheckedChangeListener { _, on ->
+                if (on && !s.cleanup) {
+                    // Turning it on removes seedbox copies — make sure that's what they want, and never flip it silently.
+                    isChecked = false
+                    AlertDialog.Builder(this@SettingsActivity).setTitle("Delete from the seedbox?")
+                        .setMessage("After a book finishes downloading to this phone, its files are removed from the seedbox and it stops seeding. " +
+                            "Your other devices won't be able to download it after that. Leave this OFF to keep your seedbox copies.")
+                        .setPositiveButton("Turn on deleting") { _, _ -> s.cleanup = true; isChecked = true }
+                        .setNegativeButton("Keep off", null).show()
+                } else s.cleanup = on
+            }
         }.margins(t = 8))
-        page.addView(text("Takes the torrent out of rTorrent and deletes its files on the server (it stops seeding).", 12f, Ui.DIM))
+        page.addView(text("Off by default. When on, a downloaded book's files are deleted from the seedbox and it stops seeding — " +
+            "only turn this on to free seedbox space, and only if you don't need the book on your other devices.", 12f, Ui.DIM))
         page.addView(button("Save and find rTorrent") {
             rtFields?.let { (sock, rtUser, rtPass, watch) ->
                 s.rtSocket = sock.text.toString(); s.rtUser = rtUser.text.toString()
