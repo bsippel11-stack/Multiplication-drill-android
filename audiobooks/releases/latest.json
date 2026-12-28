@@ -1,6 +1,6 @@
 {
-  "versionCode": 33,
-  "versionName": "3.8",
+  "versionCode": 34,
+  "versionName": "3.9",
   "apk": "audiobooks/releases/Audiobooks.apk",
-  "notes": "Shared library across your devices: delete a book 'everywhere' and your other devices remove it too; 'remove from this phone only' leaves the seedbox copy. Books deleted on one device no longer vanish from the rest by surprise. Plus a 'Check for updates' button in Settings."
+  "notes": "Your seedbox password is now hidden as dots unless you turn on 'Show password' (it was showing as plain text)."
 }

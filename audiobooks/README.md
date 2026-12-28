@@ -140,3 +140,5 @@ blocks, and turning the phone on each screen.
   only" (keeps the seedbox copy and other devices) and "Delete everywhere" (removes it from the phone and seedbox and
   writes a tombstone to a shared manifest, so other devices delete their copy on next sync; a re-added book clears its
   tombstone). "Check for updates" moved to a button on the Settings title row.
+- **3.9** (34): fixed the Settings password field showing in plain text — `isSingleLine` was clearing the password
+  mask, so `inputType` is now applied last. Masked by default; "Show password" still reveals it.

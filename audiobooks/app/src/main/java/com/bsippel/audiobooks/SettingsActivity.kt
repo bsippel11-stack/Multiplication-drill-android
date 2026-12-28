@@ -42,8 +42,10 @@ class SettingsActivity : Activity() {
     private fun field(label: String, value: String, type: Int = InputType.TYPE_CLASS_TEXT, hint: String = ""): EditText {
         page.addView(text(label, 13f, Ui.DIM).margins(t = 10))
         return EditText(this).apply {
-            setText(value); inputType = type; setTextColor(Ui.TEXT); setHintTextColor(Ui.DIM); this.hint = hint
+            setText(value); setTextColor(Ui.TEXT); setHintTextColor(Ui.DIM); this.hint = hint
             isSingleLine = true
+            // inputType LAST: isSingleLine installs a single-line transformation that otherwise unmasks a password field.
+            inputType = type
         }.also { page.addView(it) }
     }
 
