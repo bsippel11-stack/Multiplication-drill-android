@@ -132,3 +132,7 @@ blocks, and turning the phone on each screen.
 - **3.6** (31): seedbox clean-up is now OFF by default and never flips silently. It deleted a book's files from the
   seedbox (and stopped seeding) once the book was on the phone — which also left new devices with nothing to download.
   Renamed to "Delete each book from the seedbox after it downloads" with a confirm dialog before you can turn it on.
+- **3.7** (32): in-app updates. The app checks the project's public GitHub releases once a day (and via Settings ›
+  "Check for updates"); when a newer version is published it offers a one-tap Download & install. Because every build
+  shares the committed signing key, the update installs over the top and keeps all data — no reinstall. Each release
+  carries one APK asset named Audiobooks-<versionCode>.apk, which the app uses to spot a newer build.

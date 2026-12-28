@@ -308,6 +308,10 @@ class SettingsActivity : Activity() {
             page.addView(c.margins(t = 8))
         }
         if (reports.isNotEmpty()) page.addView(flatButton("Clear reports") { Problems.clear(this); build() }.margins(t = 8))
+        heading("Updates")
+        page.addView(text("Audiobooks checks GitHub for a new version once a day. You can check now; an update installs over " +
+            "the top and keeps all your books and settings.", 12f, Ui.DIM))
+        page.addView(flatButton("Check for updates") { Updater.check(this, quiet = false) }.apply { layoutParams = Ui.wrap() }.margins(t = 6))
         page.addView(text("Audiobooks ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", 12f, Ui.DIM).margins(t = 24))
     }
 
