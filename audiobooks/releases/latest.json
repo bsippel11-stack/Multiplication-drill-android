@@ -1,6 +1,6 @@
 {
-  "versionCode": 32,
-  "versionName": "3.7",
+  "versionCode": 33,
+  "versionName": "3.8",
   "apk": "audiobooks/releases/Audiobooks.apk",
-  "notes": "In-app updates are here: the app now checks GitHub for new versions and installs them with one tap. Seedbox clean-up is off by default, so your books stay put."
+  "notes": "Shared library across your devices: delete a book 'everywhere' and your other devices remove it too; 'remove from this phone only' leaves the seedbox copy. Books deleted on one device no longer vanish from the rest by surprise. Plus a 'Check for updates' button in Settings."
 }

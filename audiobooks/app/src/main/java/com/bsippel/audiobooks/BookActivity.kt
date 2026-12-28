@@ -130,9 +130,26 @@ class BookActivity : Activity() {
 
     private fun askDelete(b: Book) {
         Problems.step("Delete?")
-        AlertDialog.Builder(this).setTitle("Delete \"${b.title}\"?")
-            .setMessage("This deletes it from the server (${Scan.name(b.remotePath)}) and from this phone. It can't be undone.")
-            .setPositiveButton("Delete") { _, _ -> delete(b) }
+        AlertDialog.Builder(this).setTitle("Delete \"${b.title}\"")
+            .setItems(arrayOf("Remove from this phone only", "Delete everywhere (phone + seedbox)")) { _, w ->
+                when (w) { 0 -> phoneOnly(b); 1 -> confirmEverywhere(b) }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    /** Frees space here and stops this phone re-downloading it; the seedbox copy and other devices are untouched. */
+    private fun phoneOnly(b: Book) {
+        Problems.step("Remove from this phone")
+        PlayerService.live?.let { if (it.book?.id == b.id) it.unload() }
+        Store.ignore(this, b.remotePath); Store.remove(this, b.id)
+        Toast.makeText(this, "Removed from this phone", Toast.LENGTH_SHORT).show(); finish()
+    }
+
+    private fun confirmEverywhere(b: Book) {
+        AlertDialog.Builder(this).setTitle("Delete everywhere?")
+            .setMessage("Removes \"${b.title}\" from this phone and the seedbox (${Scan.name(b.remotePath)}), and your other " +
+                "devices on this profile will remove it on their next sync. This can't be undone.")
+            .setPositiveButton("Delete everywhere") { _, _ -> delete(b) }
             .setNegativeButton("Cancel", null).show()
     }
 
@@ -161,6 +178,8 @@ class BookActivity : Activity() {
                     // rtorrent's note about the download, if it sits next to it.
                     val meta = b.remotePath + ".meta"
                     if (server.exists(meta)) { server.delete(meta); log.appendLine("deleted $meta") }
+                    // Tell the other devices on this profile to remove it too.
+                    runCatching { Library.tombstone(this, server, b.id) }.onFailure { log.appendLine("library: ${it.message}") }
                 }
                 Store.remove(this, b.id)
                 runOnUiThread { wait.dismiss(); Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show(); finish() }

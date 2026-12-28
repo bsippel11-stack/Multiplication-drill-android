@@ -136,3 +136,7 @@ blocks, and turning the phone on each screen.
   "Check for updates"); when a newer version is published it offers a one-tap Download & install. Because every build
   shares the committed signing key, the update installs over the top and keeps all data — no reinstall. Each release
   carries one APK asset named Audiobooks-<versionCode>.apk, which the app uses to spot a newer build.
+- **3.8** (33): shared library across devices on the same profile. The book page now offers "Remove from this phone
+  only" (keeps the seedbox copy and other devices) and "Delete everywhere" (removes it from the phone and seedbox and
+  writes a tombstone to a shared manifest, so other devices delete their copy on next sync; a re-added book clears its
+  tombstone). "Check for updates" moved to a button on the Settings title row.

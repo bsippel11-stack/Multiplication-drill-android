@@ -124,6 +124,9 @@ object Sync {
                 if (torrents != null) note("rTorrent: ${torrents.size} torrents, ${torrents.count { !it.complete }} still downloading")
                 val (found, busy) = split(scanFound, scanBusy, torrents, server::absolute)
                 note("${found.size} books, ${busy.size} still downloading: ${busy.joinToString { Scan.name(it.path) }}")
+                // Shared library: a book deleted on another device is removed here; a re-added book keeps its place.
+                runCatching { Library.reconcile(c, server, (found + busy).map { it.id }.toSet(), ::note) }
+                    .onFailure { note("library: couldn't sync deletions: ${it.message}") }
                 val onSeedbox = torrents?.let { ts -> showOnSeedbox(c, s, ts.filter { t -> others.none { t.path.startsWith("$it/") || t.path == it } }, server::absolute) } ?: emptyList()
                 val have = Store.all(c).associateBy { it.id }
                 val ignored = Store.ignored(c)

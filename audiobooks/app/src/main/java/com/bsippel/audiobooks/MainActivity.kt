@@ -69,7 +69,7 @@ class MainActivity : Activity() {
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         page.addView(list)
         setContentView(ScrollView(this).apply { addView(page); isFillViewport = true })
-        if (!Family.kidNow(this)) Updater.autoCheck(this)   // once a day, quietly
+        if (!Family.kidNow(this)) Updater.autoCheck(this)   // once a day, offers any update
 
         Problems.takeCrash(this)?.let { r ->
             AlertDialog.Builder(this).setTitle("The app closed unexpectedly last time")

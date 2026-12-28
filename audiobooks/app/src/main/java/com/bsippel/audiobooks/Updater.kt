@@ -96,13 +96,18 @@ object Updater {
                 when {
                     rel == null -> if (!quiet) Toast.makeText(a, "Couldn't check for updates right now.", Toast.LENGTH_SHORT).show()
                     rel.code <= installed(a) -> if (!quiet) Toast.makeText(a, "You're on the latest version (${a.let { installed(it) }}).", Toast.LENGTH_SHORT).show()
-                    else -> AlertDialog.Builder(a).setTitle("Update available: ${rel.name}")
-                        .setMessage((rel.notes.ifBlank { "A newer version is ready to install." }).trim().take(500) + "\n\nDownload and install now?")
-                        .setPositiveButton("Download & install") { _, _ -> start(a, rel) }
-                        .setNegativeButton("Later", null).show()
+                    else -> offer(a, rel)
                 }
             }
         }
+    }
+
+    /** Shows the "update available" dialog, then downloads and installs on confirm. */
+    fun offer(a: Activity, rel: Release) {
+        AlertDialog.Builder(a).setTitle("Update available: ${rel.name}")
+            .setMessage((rel.notes.ifBlank { "A newer version is ready to install." }).trim().take(500) + "\n\nDownload and install now?")
+            .setPositiveButton("Download & install") { _, _ -> start(a, rel) }
+            .setNegativeButton("Later", null).show()
     }
 
     private fun start(a: Activity, rel: Release) {
@@ -135,7 +140,7 @@ object Updater {
             .setPositiveButton("OK", null).setNeutralButton("Copy details") { _, _ -> Problems.copy(a, r) }.show()
     }
 
-    /** A quiet background check at most once a day, for an Activity's onCreate. */
+    /** A quiet background check at most once a day (for an Activity's onCreate); offers any newer version. */
     fun autoCheck(a: Activity) {
         val p = a.getSharedPreferences("settings", 0)
         val now = System.currentTimeMillis()
