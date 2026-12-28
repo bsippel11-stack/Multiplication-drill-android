@@ -142,6 +142,8 @@ object ProgressSync {
     private val lock = Any()
     @Volatile private var lastRun = 0L
     @Volatile var last = ""
+    /** A progress push was skipped because a sync was running; do it once the sync frees the connection. */
+    @Volatile private var pending = false
     /** Another device is further along in the book loaded here: asked when a screen is open. */
     @Volatile var jump: Jump? = null
     @Volatile var resumed: WeakReference<Activity>? = null
@@ -154,6 +156,8 @@ object ProgressSync {
         val app = c.applicationContext
         val s = Settings(app)
         if (!s.serverSet) return
+        // A full sync (and its downloads) is already connected and syncs progress itself — don't open another connection.
+        if (Sync.isRunning()) { pending = true; return }
         val now = System.currentTimeMillis()
         if (!force && now - lastRun < 20_000) return
         lastRun = now
@@ -162,6 +166,9 @@ object ProgressSync {
                 .onFailure { last = s.hide("Couldn't sync listening progress: ${it.message ?: it.javaClass.simpleName}") }
         }
     }
+
+    /** Called when a full sync finishes: push listening progress now if one was skipped during it. */
+    fun afterSync(c: Context) { if (pending) { pending = false; soon(c, force = true) } }
 
     private fun read(server: Server, path: String): String? =
         if (server.exists(path)) server.streamFrom(path, 0).use { it.readBytes().toString(Charsets.UTF_8) } else null

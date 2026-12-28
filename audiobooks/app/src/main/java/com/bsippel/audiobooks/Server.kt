@@ -167,6 +167,62 @@ class Server private constructor(private val session: Session, private val sftp:
         /** Files smaller than this come down over one connection. */
         var PARALLEL_FROM = 16L * 1024 * 1024
 
+        /** The connection counts the speed test tries. Not higher: each is a real SSH login and the seedbox caps how many it allows at once. */
+        val SPEED_TEST_COUNTS = listOf(1, 2, 4, 8, 12, 16)
+
+        /**
+         * Reads [bytes] of [remote] starting at [start], split across [parts] separate logins, throwing the data away.
+         * Returns the speed in MB/s (0 if it couldn't be measured). Used by the speed test, not for real downloads.
+         */
+        fun sampleSpeed(first: Server, open: () -> Server, remote: String, start: Long, bytes: Long, parts: Int): Double {
+            val slice = (bytes / parts).coerceAtLeast(1)
+            val failed = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+            val t0 = System.nanoTime()
+            val threads = (0 until parts).map { i ->
+                Thread {
+                    var own: Server? = null
+                    try {
+                        val srv = if (i == 0) first else open().also { own = it }
+                        val from = start + i * slice
+                        val len = if (i == parts - 1) bytes - i * slice else slice
+                        srv.streamFrom(remote, from).use { ins ->
+                            val buf = ByteArray(64 * 1024); var got = 0L
+                            while (got < len && failed.get() == null) {
+                                val r = ins.read(buf, 0, minOf(buf.size.toLong(), len - got).toInt())
+                                if (r < 0) break; got += r
+                            }
+                        }
+                    } catch (e: Throwable) { failed.compareAndSet(null, e) } finally { runCatching { own?.close() } }
+                }.apply { name = "speedtest-$i"; start() }
+            }
+            threads.forEach { it.join() }
+            failed.get()?.let { throw it }
+            val secs = (System.nanoTime() - t0) / 1e9
+            return if (secs <= 0) 0.0 else bytes / 1024.0 / 1024.0 / secs
+        }
+
+        /** Times each of [counts] on a real file ([remote], [size] bytes) and returns the MB/s each reached. A count that fails is left out. */
+        fun benchmark(first: Server, open: () -> Server, remote: String, size: Long, counts: List<Int> = SPEED_TEST_COUNTS, note: (String) -> Unit = {}): Map<Int, Double> {
+            // A sample big enough to reach full speed, small enough that a region per trial still fits the file.
+            val sample = minOf(16L * 1024 * 1024, (size / (counts.size + 1))).coerceAtLeast(256 * 1024)
+            val out = linkedMapOf<Int, Double>()
+            counts.forEachIndexed { idx, c ->
+                val start = (idx.toLong() * sample).coerceAtMost((size - sample).coerceAtLeast(0))
+                val sp = runCatching { sampleSpeed(first, open, remote, start, sample, c.coerceAtMost(16)) }
+                    .getOrElse { note("${c}: failed (${it.javaClass.simpleName})"); return@forEachIndexed }
+                out[c] = sp
+                note("${c} at once: ${"%.1f".format(sp)} MB/s")
+            }
+            return out
+        }
+
+        /** The fewest connections that still reaches (within 10% of) the top speed — fewer is steadier and kinder to the seedbox. */
+        fun bestCount(speeds: Map<Int, Double>, default: Int = 4): Int {
+            val top = speeds.values.maxOrNull() ?: return default
+            if (top <= 0) return default
+            return speeds.entries.filter { it.value >= top * 0.9 }.minOf { it.key }
+        }
+
         /**
          * Downloads [remote] in [parts] pieces at once, each over its own login from [open], which is usually
          * several times faster from a seedbox than one connection. Carries on after an interruption: how far each

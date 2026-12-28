@@ -51,6 +51,8 @@ object Sync {
     @Volatile var log = ""
     @Volatile var lastError: Throwable? = null
     private val running = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** True while a server check / download is connected (so the progress sync can piggyback instead of reconnecting). */
+    fun isRunning() = running.get()
     private val statusListeners = mutableListOf<() -> Unit>()
     fun listen(l: () -> Unit) = synchronized(statusListeners) { statusListeners += l }
     fun unlisten(l: () -> Unit) = synchronized(statusListeners) { statusListeners -= l }
@@ -128,6 +130,16 @@ object Sync {
                 val todo = found.filter { f -> f.path !in ignored && (have[f.id]?.ready != true) }
                 note("${todo.size} to download: ${todo.joinToString { Scan.name(it.path) }}")
                 val open = { Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }) }
+                // Once per seedbox: find the fastest number of connections before the first big download.
+                if (!s.connectionsTested && todo.isNotEmpty()) {
+                    val big = todo.flatMap { it.files }.maxByOrNull { it.size }
+                    if (big != null && big.size >= 2_000_000) {
+                        say("Finding your fastest download speed…")
+                        val speeds = runCatching { Server.benchmark(server, open, big.path, big.size, note = ::note) }.getOrDefault(emptyMap())
+                        if (speeds.isNotEmpty()) { s.connections = Server.bestCount(speeds, s.connections); note("speed test: ${speeds.entries.joinToString { "${it.key}=${"%.1f".format(it.value)}MB/s" }} → ${s.connections}") }
+                    }
+                    s.connectionsTested = true
+                }
                 var added = 0
                 for ((i, f) in todo.withIndex()) {
                     val label = f.guess.title.take(40)
@@ -167,7 +179,27 @@ object Sync {
             log = steps.toString()
             status = ""
             running.set(false)
+            runCatching { ProgressSync.afterSync(c) }
             tell()
+        }
+    }
+
+    /**
+     * Times a few connection counts against the biggest book file on the seedbox and sets [Settings.connections]
+     * to the fastest. Returns MB/s per count (empty if there's no file big enough to measure).
+     */
+    fun speedTest(c: Context, note: (String) -> Unit = {}): Map<Int, Double> {
+        val s = Settings(c)
+        if (!s.serverSet) return emptyMap()
+        Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
+            val file = server.listAll(s.scanFolder).filter { Scan.isAudio(it.path) }.maxByOrNull { it.size }
+                ?: return emptyMap<Int, Double>().also { note("no book on the seedbox to test with") }
+            if (file.size < 2_000_000) return emptyMap<Int, Double>().also { note("the biggest book is too small to measure") }
+            note("testing on ${Scan.name(file.path)} (${file.size / 1024 / 1024} MB)")
+            val open = { Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }) }
+            val speeds = Server.benchmark(server, open, file.path, file.size, note = note)
+            if (speeds.isNotEmpty()) { s.connections = Server.bestCount(speeds, s.connections); s.connectionsTested = true; note("fastest: ${s.connections} at once") }
+            return speeds
         }
     }
 

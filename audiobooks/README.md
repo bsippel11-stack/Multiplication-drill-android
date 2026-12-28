@@ -119,3 +119,8 @@ blocks, and turning the phone on each screen.
 - **3.2** (27): invites now carry "Also show books in the main folder", so a new device set up from an invite sees the
   same library (fixes a new device scanning only the profile subfolder). Book page kid control relabelled "Mark as a
   kids' book" / "Remove from kids' books" with a clear "A kids' book" / "Not a kids' book" status.
+- **3.3** (28): the app finds the fastest number of download connections itself — it benchmarks a few counts
+  (1,2,4,8,12,16) against the biggest book on the seedbox and keeps the fewest that reaches the top speed, run
+  automatically before the first big download and on demand via Settings › "Test my download speed now". No more
+  manual connection-count picker. Progress sync no longer opens a second connection while a download is already
+  connected (it piggybacks and flushes when the sync finishes).

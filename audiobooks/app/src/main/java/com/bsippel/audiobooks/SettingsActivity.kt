@@ -127,16 +127,11 @@ class SettingsActivity : Activity() {
             setOnCheckedChangeListener { _, on -> s.wifiOnly = on; Sync.schedule(this@SettingsActivity) }
         }.margins(t = 10))
 
-        page.addView(text("Download connections", 13f, Ui.DIM).margins(t = 12))
-        page.addView(text("Big files come down in this many pieces at once, which is usually much faster from a seedbox.", 12f, Ui.DIM))
-        val conn = Spinner(this)
-        choices(conn, Settings.CONNECTION_CHOICES.map { if (it == 1) "1 (one at a time)" else "$it at once" })
-        conn.setSelection(Settings.CONNECTION_CHOICES.indexOf(s.connections).coerceAtLeast(0))
-        conn.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) { s.connections = Settings.CONNECTION_CHOICES[pos] }
-            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
-        }
-        page.addView(conn)
+        page.addView(text("Download speed", 13f, Ui.DIM).margins(t = 12))
+        page.addView(text("Big books come down in several pieces at once. The app measures your seedbox and uses the " +
+            "fastest number by itself — it does this automatically before the first big download. It currently uses " +
+            "${s.connections} at once${if (s.connectionsTested) " (measured)" else " (not measured yet)"}.", 12f, Ui.DIM))
+        page.addView(flatButton("Test my download speed now") { speedTest() }.apply { layoutParams = Ui.wrap() }.margins(t = 6))
 
         heading("rTorrent")
         page.addView(text("The app talks to rTorrent through your server login: it downloads books as soon as rTorrent finishes " +
@@ -337,6 +332,39 @@ class SettingsActivity : Activity() {
                         .setPositiveButton("OK", null).setNeutralButton("Copy details") { _, _ -> Problems.copy(this, r) }.show()
                     build()
                 }
+            }
+        }
+    }
+
+    /** Measures a few connection counts against the biggest book and sets the fastest. */
+    private fun speedTest() {
+        Problems.step("Speed test")
+        val wait = android.app.ProgressDialog.show(this, null, "Testing download speed (this reads a sample a few times)…", true)
+        thread {
+            val log = StringBuilder()
+            val speeds = runCatching { Sync.speedTest(this) { log.appendLine(it) } }
+                .getOrElse { e ->
+                    runOnUiThread {
+                        wait.dismiss()
+                        val r = Problems.report("Settings › Test download speed", e, extra = log.toString(), likely = Sync.why(e))
+                        Problems.save(this, r)
+                        AlertDialog.Builder(this).setTitle("Couldn't test the speed")
+                            .setMessage(Problems.scrub("${e.message ?: e.javaClass.simpleName}") + "\n\nLikely why: ${Sync.why(e)}")
+                            .setPositiveButton("OK", null).setNeutralButton("Copy details") { _, _ -> Problems.copy(this, r) }.show()
+                    }
+                    return@thread
+                }
+            runOnUiThread {
+                wait.dismiss()
+                if (speeds.isEmpty()) AlertDialog.Builder(this)
+                    .setMessage("No book on the seedbox is big enough to measure yet. The app will test automatically once you have one.")
+                    .setPositiveButton("OK", null).show()
+                else AlertDialog.Builder(this).setTitle("Fastest: ${s.connections} at once")
+                    .setMessage(speeds.entries.sortedBy { it.key }.joinToString("\n") {
+                        (if (it.key == s.connections) "✓ " else "    ") + "${it.key} at once — ${"%.1f".format(it.value)} MB/s"
+                    } + "\n\nDownloads now use ${s.connections} connection${if (s.connections == 1) "" else "s"} at once.")
+                    .setPositiveButton("OK", null).show()
+                build()
             }
         }
     }

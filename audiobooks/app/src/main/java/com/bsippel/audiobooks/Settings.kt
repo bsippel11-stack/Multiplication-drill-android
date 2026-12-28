@@ -37,7 +37,10 @@ class Settings(c: Context) {
     val scanFolder get() = if (profile.isNotBlank() && includeMain) folder.trimEnd('/') else booksFolder
 
     /** Pieces a big file is downloaded in at once, each over its own connection (1 = one at a time). */
+    /** Pieces to download at once; set by the speed test (Server.benchmark). */
     var connections: Int get() = p.getInt("connections", 4); set(v) = p.edit().putInt("connections", v).apply()
+    /** True once the speed test has picked [connections] for this seedbox. */
+    var connectionsTested: Boolean get() = p.getBoolean("connectionsTested", false); set(v) = p.edit().putBoolean("connectionsTested", v).apply()
 
     /** rTorrent's control socket on the server (a path, or host:port); found in rtorrent.rc if blank. */
     var rtSocket: String get() = p.getString("rtSocket", "").orEmpty(); set(v) = p.edit().putString("rtSocket", clean(v)).apply()
@@ -112,7 +115,6 @@ class Settings(c: Context) {
         const val DEFAULT_FOLDER = "downloads/rtorrent"
         /** Choices for "Check the server for new books". */
         val CHECK_CHOICES = listOf(15, 30, 60, 120, 240, 720, 0)
-        val CONNECTION_CHOICES = listOf(1, 2, 4, 6, 8)
         fun checkLabel(m: Int) = when {
             m == 0 -> "Only when I tap Sync"
             m < 60 -> "Every $m minutes"
