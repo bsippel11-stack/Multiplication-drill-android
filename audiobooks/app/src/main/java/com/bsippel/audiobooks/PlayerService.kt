@@ -81,7 +81,11 @@ class PlayerService : MediaLibraryService() {
         super.onCreate()
         Problems.install(this)
         live = this
-        player = ExoPlayer.Builder(this)
+        // Some audiobooks are VBR MP3s with no seek index, so the player can't seek and skipping jumps to the start.
+        // Constant-bitrate seeking gives every MP3 a seekable position (approximate, but always moves the right way).
+        val extractors = androidx.media3.extractor.DefaultExtractorsFactory()
+            .setMp3ExtractorFlags(androidx.media3.extractor.mp3.Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS)
+        player = ExoPlayer.Builder(this, androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this, extractors))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -95,10 +99,11 @@ class PlayerService : MediaLibraryService() {
                 changed()
             }
             override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) learnDuration()
                 if (state == Player.STATE_ENDED) finished()
                 changed()
             }
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { save(); changed() }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { learnDuration(); save(); changed() }
             override fun onPlayerError(e: PlaybackException) {
                 error = e
                 Problems.save(this@PlayerService, Problems.report("Playing \"${book?.title}\"", e,
@@ -306,12 +311,39 @@ class PlayerService : MediaLibraryService() {
 
     fun seekGlobal(ms: Long) {
         val b = book ?: return
-        val (file, at) = b.locate(ms.coerceIn(0, b.durationMs.coerceAtLeast(1) - 1))
+        // Fall back to the player's real length when the book's stored duration is missing (0), so seeks aren't clamped to 0.
+        val total = if (b.durationMs > 0) b.durationMs else player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: Long.MAX_VALUE
+        val (file, at) = b.locate(ms.coerceIn(0, total.coerceAtLeast(1) - 1))
         player.seekTo(file, at)
         save(); changed()
     }
 
-    fun skip(ms: Long) = seekGlobal(position + ms)
+    /** Skip on the player's own timeline, so a book with no parsed duration still moves instead of jumping to the start. */
+    fun skip(ms: Long) {
+        val dur = player.duration
+        val target = player.currentPosition + ms
+        when {
+            target < 0 -> if (player.hasPreviousMediaItem()) player.seekTo(player.previousMediaItemIndex, 0) else player.seekTo(0)
+            dur != C.TIME_UNSET && dur > 0 && target > dur ->
+                if (player.hasNextMediaItem()) player.seekTo(player.nextMediaItemIndex, 0) else player.seekTo(dur)
+            else -> player.seekTo(target)
+        }
+        save(); changed()
+    }
+
+    /** The player knows the true length once a file is ready; store it so a book that parsed no duration (shows "0 s") works. */
+    private fun learnDuration() {
+        val b = book ?: return
+        val i = player.currentMediaItemIndex
+        val dur = player.duration
+        if (dur == C.TIME_UNSET || dur <= 0 || i !in b.files.indices) return
+        val f = b.files[i]
+        if (f.durationMs <= 0L || kotlin.math.abs(f.durationMs - dur) > 2000) {
+            val files = b.files.toMutableList().apply { this[i] = f.copy(durationMs = dur) }
+            book = Store.update(this, b.id) { it?.copy(files = files) } ?: b
+            changed()
+        }
+    }
 
     /** Next/previous chapter. Back goes to the start of this chapter first, if you're more than 3 s into it. */
     fun chapter(step: Int) {

@@ -1,6 +1,6 @@
 {
-  "versionCode": 34,
-  "versionName": "3.9",
+  "versionCode": 35,
+  "versionName": "3.10",
   "apk": "audiobooks/releases/Audiobooks.apk",
-  "notes": "Your seedbox password is now hidden as dots unless you turn on 'Show password' (it was showing as plain text)."
+  "notes": "Fixes a book that jumped back to the start when you skipped or changed chapters (its length hadn't been read, so it showed '0 s'). The app now reads the real length from the player and skips on the player's own timeline. Play the affected book once and its length fills in."
 }

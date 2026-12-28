@@ -142,3 +142,7 @@ blocks, and turning the phone on each screen.
   tombstone). "Check for updates" moved to a button on the Settings title row.
 - **3.9** (34): fixed the Settings password field showing in plain text — `isSingleLine` was clearing the password
   mask, so `inputType` is now applied last. Masked by default; "Show password" still reveals it.
+- **3.10** (35): fixed skip/chapter-change restarting a book from the beginning when its duration never parsed (showed
+  "0 s", e.g. an m4b whose length wasn't read). The player now backfills the true duration on load (STATE_READY /
+  item transition) and `skip` works on the player's own timeline; `seekGlobal` falls back to the player's length so a
+  target is never clamped to 0. Also enabled MP3 constant-bitrate seeking for VBR MP3s with no seek index.
