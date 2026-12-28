@@ -356,9 +356,14 @@ class SettingsActivity : Activity() {
                 }
             runOnUiThread {
                 wait.dismiss()
-                if (speeds.isEmpty()) AlertDialog.Builder(this)
-                    .setMessage("No book on the seedbox is big enough to measure yet. The app will test automatically once you have one.")
-                    .setPositiveButton("OK", null).show()
+                if (speeds.isEmpty()) {
+                    val r = Problems.report("Settings › Test download speed", Exception("No file to measure"), extra = log.toString(), likely = "")
+                    AlertDialog.Builder(this)
+                        .setTitle("Couldn't find a file to measure")
+                        .setMessage("No audio file big enough was found where the app looks. Here's what it saw:\n\n" + log.toString().trim())
+                        .setPositiveButton("OK", null)
+                        .setNeutralButton("Copy details") { _, _ -> Problems.copy(this, r) }.show()
+                }
                 else AlertDialog.Builder(this).setTitle("Fastest: ${s.connections} at once")
                     .setMessage(speeds.entries.sortedBy { it.key }.joinToString("\n") {
                         (if (it.key == s.connections) "✓ " else "    ") + "${it.key} at once — ${"%.1f".format(it.value)} MB/s"

@@ -126,3 +126,6 @@ blocks, and turning the phone on each screen.
   connected (it piggybacks and flushes when the sync finishes).
 - **3.4** (29): fixed the Series dropdown in "Correct title & series" (and every other dropdown) showing blank after you
   pick a choice on Samsung One UI — the closed box now uses a plain text row, the drop-down list keeps the checked row.
+- **3.5** (30): the speed test now finds a file to measure even when your books are in the main folder (it falls back
+  from your profile folder to the whole downloads folder), and when it can't find one it shows exactly which folders it
+  looked in and how many audio files it saw, with Copy details.

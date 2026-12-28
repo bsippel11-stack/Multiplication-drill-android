@@ -192,9 +192,16 @@ object Sync {
         val s = Settings(c)
         if (!s.serverSet) return emptyMap()
         Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }).use { server ->
-            val file = server.listAll(s.scanFolder).filter { Scan.isAudio(it.path) }.maxByOrNull { it.size }
-                ?: return emptyMap<Int, Double>().also { note("no book on the seedbox to test with") }
-            if (file.size < 2_000_000) return emptyMap<Int, Double>().also { note("the biggest book is too small to measure") }
+            // Any big audio file will do to measure the pipe, so if the profile folder has none, look in the whole folder.
+            var audio = server.listAll(s.scanFolder).filter { Scan.isAudio(it.path) }
+            note("${audio.size} audio file(s) under ${s.scanFolder}")
+            if (audio.isEmpty() && s.scanFolder.trimEnd('/') != s.folder.trimEnd('/')) {
+                audio = server.listAll(s.folder).filter { Scan.isAudio(it.path) }
+                note("${audio.size} audio file(s) under ${s.folder}")
+            }
+            val file = audio.maxByOrNull { it.size }
+                ?: return emptyMap<Int, Double>().also { note("no audio file found on the seedbox to test with") }
+            if (file.size < 2_000_000) return emptyMap<Int, Double>().also { note("the biggest file is only ${file.size / 1024} KB — too small to measure") }
             note("testing on ${Scan.name(file.path)} (${file.size / 1024 / 1024} MB)")
             val open = { Server.open(s.host, s.port, s.user, s.password, s.hostKey, { s.hostKey = it }) }
             val speeds = Server.benchmark(server, open, file.path, file.size, note = note)
