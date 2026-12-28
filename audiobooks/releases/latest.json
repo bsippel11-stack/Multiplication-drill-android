@@ -1,0 +1,6 @@
+{
+  "versionCode": 32,
+  "versionName": "3.7",
+  "apk": "audiobooks/releases/Audiobooks.apk",
+  "notes": "In-app updates are here: the app now checks GitHub for new versions and installs them with one tap. Seedbox clean-up is off by default, so your books stay put."
+}

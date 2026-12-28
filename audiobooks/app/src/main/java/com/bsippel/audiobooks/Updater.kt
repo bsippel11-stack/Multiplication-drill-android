@@ -21,33 +21,34 @@ import kotlin.concurrent.thread
 object Updater {
     private const val OWNER = "bsippel11-stack"
     private const val REPO = "Multiplication-drill-android"
-    private const val LATEST = "https://api.github.com/repos/$OWNER/$REPO/releases/latest"
-    private val ASSET = Regex("""Audiobooks-(\d+)\.apk""")
+    // The app's builds are published to this branch; the manifest names the current version and APK path.
+    private const val BRANCH = "claude/friendly-bohr-4agh7z"
+    private const val RAW = "https://raw.githubusercontent.com/$OWNER/$REPO/$BRANCH"
+    private const val MANIFEST = "$RAW/audiobooks/releases/latest.json"
 
     data class Release(val code: Int, val name: String, val url: String, val notes: String)
 
-    /** The versionCode in an asset filename like "Audiobooks-32.apk", or null if it isn't one. */
-    fun codeOf(assetName: String): Int? = ASSET.find(assetName)?.groupValues?.get(1)?.toInt()
+    /** Reads a release manifest: { versionCode, versionName, apk, notes }. Null if it's missing a version or APK. */
+    fun parse(json: String): Release? {
+        val o = JSONObject(json)
+        val code = o.optInt("versionCode", 0)
+        val apk = o.optString("apk")
+        if (code <= 0 || apk.isBlank()) return null
+        val url = if (apk.startsWith("http")) apk else "$RAW/$apk"
+        return Release(code, o.optString("versionName").ifBlank { code.toString() }, url, o.optString("notes"))
+    }
 
     private fun conn(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 15000; readTimeout = 60000; instanceFollowRedirects = true
         setRequestProperty("User-Agent", "Audiobooks-Updater")
     }
 
-    /** The newest published release, or null if the call fails or it has no Audiobooks APK asset. */
+    /** The current published release from the manifest, or null if the check fails. */
     fun latest(): Release? {
-        val c = conn(LATEST).apply { setRequestProperty("Accept", "application/vnd.github+json") }
+        val c = conn(MANIFEST).apply { setRequestProperty("Accept", "application/json") }
         try {
             if (c.responseCode != 200) return null
-            val o = JSONObject(c.inputStream.bufferedReader().readText())
-            val assets = o.optJSONArray("assets") ?: return null
-            for (i in 0 until assets.length()) {
-                val a = assets.getJSONObject(i)
-                val code = codeOf(a.optString("name")) ?: continue
-                val tag = o.optString("tag_name").ifBlank { o.optString("name") }.removePrefix("v")
-                return Release(code, tag, a.optString("browser_download_url"), o.optString("body"))
-            }
-            return null
+            return parse(c.inputStream.bufferedReader().readText())
         } finally { c.disconnect() }
     }
 
