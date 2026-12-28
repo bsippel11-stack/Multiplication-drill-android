@@ -49,7 +49,9 @@ object Ui {
 
     /** A dropdown whose choices are readable, with the chosen one in the highlight color. */
     fun Context.choices(spin: android.widget.Spinner, items: List<String>) {
-        spin.adapter = object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, items) {
+        // The closed box uses a plain text row (simple_spinner_item); the drop-down list uses the checked row.
+        // Using the checked row for the closed box leaves it blank on some phones (Samsung One UI), so keep them apart.
+        spin.adapter = object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
             override fun getView(i: Int, v: View?, parent: android.view.ViewGroup) =
                 super.getView(i, v, parent).also { (it as TextView).setTextColor(TEXT) }
             override fun getDropDownView(i: Int, v: View?, parent: android.view.ViewGroup) =
@@ -58,7 +60,7 @@ object Ui {
                     t.setTextColor(if (on) ACCENT else TEXT); t.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                     if (t is android.widget.CheckedTextView) t.checkMarkTintList = android.content.res.ColorStateList.valueOf(ACCENT)
                 }
-        }
+        }.apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
     }
 
     fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()

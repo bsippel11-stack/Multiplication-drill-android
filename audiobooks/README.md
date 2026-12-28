@@ -124,3 +124,5 @@ blocks, and turning the phone on each screen.
   automatically before the first big download and on demand via Settings › "Test my download speed now". No more
   manual connection-count picker. Progress sync no longer opens a second connection while a download is already
   connected (it piggybacks and flushes when the sync finishes).
+- **3.4** (29): fixed the Series dropdown in "Correct title & series" (and every other dropdown) showing blank after you
+  pick a choice on Samsung One UI — the closed box now uses a plain text row, the drop-down list keeps the checked row.
