@@ -1,6 +1,6 @@
 {
-  "versionCode": 9,
-  "versionName": "2.4",
+  "versionCode": 10,
+  "versionName": "2.5",
   "apk": "thermomaven/releases/ThermoMaven.apk",
-  "notes": "The top-right menu is now a ⚙ cog, and it has a 'Check for updates' option. The app also quietly checks for a new version once a day and offers it — no more installing updates by hand."
+  "notes": "New ⚙ → Home Wi-Fi: set your home network, and if you start a cook while away from it the app asks 'are you sure?' before turning the oven on remotely. Also added ⚙ → 'Probes at another house' explaining how to use the probes away from home."
 }

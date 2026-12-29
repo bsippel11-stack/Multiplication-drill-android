@@ -233,6 +233,29 @@ class MainActivity : Activity() {
 
     /** Sends the whole plan: each probe that's out of the dock, and the oven. */
     private fun startCooking() {
+        // Safety: if you've set a home Wi-Fi and you're not on it, confirm before turning the oven on remotely.
+        if (use[OVEN] && awayFromHome()) {
+            val home = vault.get("home.ssid"); val now = Wifi.ssid(this)
+            val where = if (now != null) "You're on \"$now\", not your home Wi-Fi (\"$home\")."
+                else "Couldn't confirm you're on your home Wi-Fi (\"$home\") — is Location turned on?"
+            AlertDialog.Builder(this)
+                .setTitle("You're not home")
+                .setMessage("$where\n\nStarting this cook will turn the oven on remotely. Start anyway?")
+                .setPositiveButton("Start anyway") { _, _ -> doStartCooking() }
+                .setNegativeButton("Cancel", null).show()
+            return
+        }
+        doStartCooking()
+    }
+
+    /** Whether a home Wi-Fi is set and the phone isn't on it (or the Wi-Fi can't be read). Off = never warns. */
+    private fun awayFromHome(): Boolean {
+        val home = vault.get("home.ssid") ?: return false
+        val now = Wifi.ssid(this)
+        return now == null || !now.equals(home, ignoreCase = true)
+    }
+
+    private fun doStartCooking() {
         Problems.step("Start cooking: probes ${planProbeF.toList()} oven ${planOvenMode.label} $planOvenF, use ${use.toList()}")
         reachedCooks.clear(); ovenAutoOff = false
         if (autoStop && android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -951,6 +974,8 @@ class MainActivity : Activity() {
         PopupMenu(this, anchor).apply {
             menu.add(if (vault.celsius) "Show °F" else "Show °C")
             menu.add(if (autoStop) "✓ Auto-stop at target" else "Auto-stop at target (off)")
+            menu.add(if (vault.get("home.ssid") != null) "Home Wi-Fi (on)" else "Home Wi-Fi (off)")
+            menu.add("Probes at another house")
             menu.add("Diagnostics")
             menu.add("Problem reports")
             menu.add("Check for updates")
@@ -972,6 +997,8 @@ class MainActivity : Activity() {
                         else "Auto-stop off: the oven keeps going at the target")
                         checkAutoStop()
                     }
+                    "Home Wi-Fi (on)", "Home Wi-Fi (off)" -> homeWifiDialog()
+                    "Probes at another house" -> awayHelpDialog()
                     "Diagnostics" -> showDiagnostics()
                     "Problem reports" -> showProblems()
                     "Check for updates" -> Updater.check(this@MainActivity, quiet = false)
@@ -1010,12 +1037,65 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ Bluetooth recorder
 
+    /** Settings for the home Wi-Fi: see the saved one, set it to the network you're on, or turn it off. */
+    private fun homeWifiDialog() {
+        val home = vault.get("home.ssid")
+        val now = Wifi.ssid(this)
+        val msg = buildString {
+            append(if (home != null) "Home Wi-Fi: \"$home\".\n\n" else "No home Wi-Fi set.\n\n")
+            append("When you start a cook away from your home Wi-Fi, the app asks \"are you sure?\" before turning the oven on, so it can't start by accident while you're out.\n\n")
+            append(if (now != null) "You're on \"$now\" right now."
+                else "Can't read your Wi-Fi right now — connect to Wi-Fi and turn on Location, then try again.")
+        }
+        val b = AlertDialog.Builder(this).setTitle("Home Wi-Fi").setMessage(msg)
+        b.setPositiveButton(if (now != null) "Use \"$now\"" else "Use my Wi-Fi") { _, _ -> setHomeWifiFromCurrent() }
+        if (home != null) b.setNeutralButton("Turn off") { _, _ -> vault.put("home.ssid", null); toast("Home Wi-Fi check turned off") }
+        b.setNegativeButton("Close", null)
+        b.show()
+    }
+
+    /** Explains how to use the probes away from home — the base's Wi-Fi is set in ThermoMaven's own app, not here. */
+    private fun awayHelpDialog() {
+        AlertDialog.Builder(this).setTitle("Using the probes away from home")
+            .setMessage("Good news: your phone doesn't have to be on any particular Wi-Fi. This app reads the probes " +
+                "from ThermoMaven's cloud, so once the thermometer base is online you'll see the probes from anywhere — " +
+                "even on cell data.\n\n" +
+                "What has to change at another house is the Wi-Fi the THERMOMETER BASE joins (so it can reach the internet). " +
+                "That setup is done over Bluetooth by ThermoMaven's own app, and they don't publish how, so this app can't do it.\n\n" +
+                "To use the probes at, say, your parents':\n" +
+                "1. Open the ThermoMaven app there and add/re-set the base's Wi-Fi to their network (you'll need their Wi-Fi password).\n" +
+                "2. Once the base shows online, open this app — the probes appear automatically.\n\n" +
+                "(Android also won't hand any app your saved Wi-Fi passwords, so even a built-in setup would have to ask you to type it.)")
+            .setPositiveButton("Got it", null).show()
+    }
+
+    private fun setHomeWifiFromCurrent() {
+        if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION), REQ_WIFI)
+            return
+        }
+        val now = Wifi.ssid(this)
+        if (now == null) {
+            AlertDialog.Builder(this).setTitle("Can't read your Wi-Fi")
+                .setMessage("Make sure you're connected to Wi-Fi and Location is turned on, then try again.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        vault.put("home.ssid", now)
+        toast("Home Wi-Fi set to \"$now\"")
+    }
+
     private fun blePermissions(): Array<String> = if (android.os.Build.VERSION.SDK_INT >= 31)
         arrayOf(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
     else arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_WIFI) {
+            if (grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) setHomeWifiFromCurrent()
+            else toast("Reading your Wi-Fi name needs the Location permission")
+            return
+        }
         if (requestCode != REQ_BLE) return
         if (grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
             openBluetoothRecorder()
@@ -1234,5 +1314,6 @@ class MainActivity : Activity() {
         /** Index of the oven in [use]; 0 and 1 are the probes. */
         private const val OVEN = 2
         private const val REQ_NOTIFY = 31
+        private const val REQ_WIFI = 9
     }
 }
