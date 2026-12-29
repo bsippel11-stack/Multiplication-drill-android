@@ -1,6 +1,6 @@
 {
-  "versionCode": 10,
-  "versionName": "2.5",
+  "versionCode": 11,
+  "versionName": "2.6",
   "apk": "thermomaven/releases/ThermoMaven.apk",
-  "notes": "New ⚙ → Home Wi-Fi: set your home network, and if you start a cook while away from it the app asks 'are you sure?' before turning the oven on remotely. Also added ⚙ → 'Probes at another house' explaining how to use the probes away from home."
+  "notes": "⚙ → 'Probes at another house' now explains the hotspot trick: set the base onto your phone's hotspot once, and the probes work anywhere you turn the hotspot on. Home Wi-Fi safety check (ask before a remote oven start when you're away) is in here too."
 }

@@ -1057,15 +1057,19 @@ class MainActivity : Activity() {
     /** Explains how to use the probes away from home — the base's Wi-Fi is set in ThermoMaven's own app, not here. */
     private fun awayHelpDialog() {
         AlertDialog.Builder(this).setTitle("Using the probes away from home")
-            .setMessage("Good news: your phone doesn't have to be on any particular Wi-Fi. This app reads the probes " +
-                "from ThermoMaven's cloud, so once the thermometer base is online you'll see the probes from anywhere — " +
-                "even on cell data.\n\n" +
-                "What has to change at another house is the Wi-Fi the THERMOMETER BASE joins (so it can reach the internet). " +
-                "That setup is done over Bluetooth by ThermoMaven's own app, and they don't publish how, so this app can't do it.\n\n" +
-                "To use the probes at, say, your parents':\n" +
-                "1. Open the ThermoMaven app there and add/re-set the base's Wi-Fi to their network (you'll need their Wi-Fi password).\n" +
-                "2. Once the base shows online, open this app — the probes appear automatically.\n\n" +
-                "(Android also won't hand any app your saved Wi-Fi passwords, so even a built-in setup would have to ask you to type it.)")
+            .setMessage("The probes don't reach the internet themselves — they talk to the base (the dock), and the " +
+                "BASE is what sends readings to ThermoMaven's cloud over Wi-Fi. This app just reads that cloud, so your " +
+                "phone can be on any network.\n\n" +
+                "The catch: the base only knows YOUR home Wi-Fi. At another house that network isn't there, so the base " +
+                "has no internet and nothing shows up — it can't use cell data on its own.\n\n" +
+                "Best fix — use your phone's hotspot (works anywhere):\n" +
+                "1. Turn on your phone's hotspot (set it to 2.4 GHz).\n" +
+                "2. In the ThermoMaven app, run the base's Wi-Fi setup once and pick your hotspot as its network.\n" +
+                "3. From then on, wherever you are, turn the hotspot on — the base joins it and goes online through your " +
+                "cell data, and the probes appear here.\n\n" +
+                "Or just add the other house's Wi-Fi to the base in the ThermoMaven app (you'll need their password).\n\n" +
+                "The base's Wi-Fi setup is done over Bluetooth by ThermoMaven's own app — they don't publish how, and " +
+                "Android won't hand any app your saved Wi-Fi passwords, so this app can't change it for you.")
             .setPositiveButton("Got it", null).show()
     }
 
