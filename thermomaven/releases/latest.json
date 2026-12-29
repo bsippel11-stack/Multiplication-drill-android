@@ -1,6 +1,6 @@
 {
-  "versionCode": 11,
-  "versionName": "2.6",
+  "versionCode": 12,
+  "versionName": "2.7",
   "apk": "thermomaven/releases/ThermoMaven.apk",
-  "notes": "⚙ → 'Probes at another house' now explains the hotspot trick: set the base onto your phone's hotspot once, and the probes work anywhere you turn the hotspot on. Home Wi-Fi safety check (ask before a remote oven start when you're away) is in here too."
+  "notes": "Fixes a crash when opening ⚙ → Home Wi-Fi (the app was missing the permission to read which network you're on). Reading your Wi-Fi can no longer crash the app."
 }

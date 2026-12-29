@@ -11,8 +11,8 @@ android {
         applicationId = "com.bsippel.thermo"
         minSdk = 29
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.6"
+        versionCode = 12
+        versionName = "2.7"
     }
 
     // Always sign with the repo's shared key so a new version installs over the old one.
