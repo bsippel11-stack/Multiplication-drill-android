@@ -11,8 +11,8 @@ android {
         applicationId = "com.bsippel.thermo"
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.3"
+        versionCode = 9
+        versionName = "2.4"
     }
 
     // Always sign with the repo's shared key so a new version installs over the old one.
@@ -43,6 +43,8 @@ android {
 }
 
 dependencies {
+    // FileProvider, for handing a downloaded update APK to the installer.
+    implementation("androidx.core:core:1.13.1")
     // Live probe readings arrive over ThermoMaven's AWS IoT MQTT broker.
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
     // The GE oven is reached over a websocket.

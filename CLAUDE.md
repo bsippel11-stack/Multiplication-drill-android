@@ -3,6 +3,16 @@
 One app per folder (`invoicing/` is the Sippel Plumbing invoice app, `audiobooks/` the audiobook player). Plain Kotlin views, built in code.
 Work goes on the session's branch; build, copy the APK to `dist/`, commit, push, send the APK.
 
+## Rule for every app: settings is a ⚙ cog top-right, with an in-app updater
+
+- The way into an app's settings/menu is a **⚙ cog in the top-right** of the main screen (not a button at the bottom). Keep it consistent across apps.
+- Every app ships an **in-app updater** (`Updater.kt`, same code in each, change only the package, the `MANIFEST` path and the `User-Agent`):
+  - A committed manifest `.../<app>/releases/latest.json` = `{ versionCode, versionName, apk (repo-relative), notes }` served over `raw.githubusercontent.com` on the work branch, with the matching APK committed next to it (these are NOT gitignored; only `dist/` is). Bump both when you ship.
+  - A **"Check for updates"** action in the settings screen/menu (`Updater.check(a, quiet=false)`), and a quiet daily check `Updater.autoCheck(a)` in the launcher Activity's `onCreate`.
+  - Needs `REQUEST_INSTALL_PACKAGES` + a `FileProvider` authority `${applicationId}.updates` with `res/xml/update_paths.xml` (`<cache-path name="updates" path="." />`), and `buildConfig = true`. Apps with no androidx on the classpath (e.g. thermomaven) need `implementation("androidx.core:core:…")` for `FileProvider`.
+  - Every build is signed with the committed `signing/private-dns.keystore`, so an update installs over the old one and keeps its data. GitHub **Releases** API is blocked for this session type — serve updates from the committed `latest.json` over raw, never the releases API.
+  - Reference implementations: `audiobooks/.../Updater.kt`, `invoicing/.../Updater.kt`, `thermomaven/.../Updater.kt`.
+
 ## Rule for every app build: built-in problem reports (where / what / why + Copy)
 
 Every app built from this repo must ship with a problem report the user can copy and paste back to Claude.

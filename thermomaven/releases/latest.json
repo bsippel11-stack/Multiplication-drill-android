@@ -1,0 +1,6 @@
+{
+  "versionCode": 9,
+  "versionName": "2.4",
+  "apk": "thermomaven/releases/ThermoMaven.apk",
+  "notes": "The top-right menu is now a ⚙ cog, and it has a 'Check for updates' option. The app also quietly checks for a new version once a day and offers it — no more installing updates by hand."
+}

@@ -1,0 +1,6 @@
+{
+  "versionCode": 48,
+  "versionName": "2.46",
+  "apk": "invoicing/releases/Invoicing.apk",
+  "notes": "Settings now opens from the ⚙ cog in the top-right of the home screen (instead of a button at the bottom). Added in-app updates: a 'Check for updates' button in the Settings header, plus a quiet daily check that offers any new version — no more installing updates by hand."
+}

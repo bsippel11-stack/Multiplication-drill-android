@@ -87,8 +87,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(6), dp(16), dp(8))
             undoButton = button("↩ Undo", filled = false) { show({ trashScreen() }) }.apply { visibility = View.GONE }
-            addView(undoButton, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(6) })
-            addView(button("⚙ Settings", filled = false) { show({ settingsScreen() }) }, LinearLayout.LayoutParams(-1, dp(52)))
+            addView(undoButton, LinearLayout.LayoutParams(-1, dp(52)))
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -120,6 +119,7 @@ class MainActivity : Activity() {
                 .setPositiveButton("Copy details") { _, _ -> Problems.copy(this, r) }
                 .setNegativeButton("Close", null).show()
         }
+        Updater.autoCheck(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -201,7 +201,7 @@ class MainActivity : Activity() {
         scroll.scrollTo(0, 0)
     }
 
-    private fun page(title: String?, withBack: Boolean = true) {
+    private fun page(title: String?, withBack: Boolean = true, trailing: View? = null) {
         footer.visibility = if (withBack) View.GONE else View.VISIBLE
         col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -226,6 +226,13 @@ class MainActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(brand)
         }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (trailing != null) bar.addView(trailing)
+    }
+
+    /** The ⚙ cog that opens Settings, shown in the top-right of the home screen. */
+    private fun cog(onClick: () -> Unit) = Button(this).apply {
+        text = "⚙"; textSize = 22f; background = null; setTextColor(brand)
+        setOnClickListener { onClick() }
     }
 
     // ---- Home ----
@@ -233,6 +240,14 @@ class MainActivity : Activity() {
     private fun home() {
         // The app's name is already in Android's title bar at the top.
         page(null, withBack = false)
+
+        // Title row with the Settings cog in the top-right.
+        val topBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        col.addView(topBar)
+        topBar.addView(TextView(this).apply {
+            text = "Sippel Plumbing"; textSize = 22f; setTypeface(typeface, Typeface.BOLD); setTextColor(brand)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        topBar.addView(cog { show({ settingsScreen() }) }, LinearLayout.LayoutParams(dp(48), dp(48)))
 
         val tripCard = card()
         col.addView(tripCard, lp(top = 0))
@@ -261,6 +276,7 @@ class MainActivity : Activity() {
         val sync = label("", 14f).apply { setPadding(dp(4), dp(10), dp(4), dp(6)) }
         col.addView(sync)
         undoButton.visibility = if (store.trash().isNotEmpty()) View.VISIBLE else View.GONE
+        footer.visibility = undoButton.visibility   // nothing else lives in the footer now
         fun drawSync() {
             val n = store.pending().size + store.deleted().size
             sync.text = when {
@@ -2388,7 +2404,11 @@ class MainActivity : Activity() {
     // ---- Settings ----
 
     private fun settingsScreen() {
-        page("Settings")
+        val updates = Button(this).apply {
+            text = "⟳ Updates"; textSize = 15f; isAllCaps = false; background = null; setTextColor(brand)
+            setOnClickListener { Updater.check(this@MainActivity, quiet = false) }
+        }
+        page("Settings", trailing = updates)
         header("On every invoice")
         val payable = field("Make checks payable to", InputType.TYPE_TEXT_FLAG_CAP_WORDS, settings.payableTo)
         val address = field("Address", InputType.TYPE_TEXT_FLAG_CAP_WORDS, settings.payableAddress)
@@ -2667,6 +2687,9 @@ class MainActivity : Activity() {
         col.addView(label("Tip: to get the app when you tap an address in a text, Android asks which app to open it " +
             "with the first time. Pick \"Sippel Plumbing\" and \"Always\". If it goes straight to Maps, open " +
             "Settings › Apps › Maps › Open by default and clear the defaults.", 13f), lp(top = 16))
+
+        col.addView(label("Sippel Plumbing ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · checks for updates automatically.", 13f)
+            .apply { alpha = 0.7f }, lp(top = 20))
 
         leaving = {
             settings.payableTo = payable.text.toString().trim().ifEmpty { settings.payableTo }

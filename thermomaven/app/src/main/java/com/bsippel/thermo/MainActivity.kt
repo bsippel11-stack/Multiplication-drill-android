@@ -109,7 +109,7 @@ class MainActivity : Activity() {
         titles.addView(status)
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-            text = "⋮"; textSize = 22f
+            text = "⚙"; textSize = 22f
             setOnClickListener { showMenu(this) }
         }, LinearLayout.LayoutParams(dp(48), dp(48)))
         root.addView(header)
@@ -167,6 +167,7 @@ class MainActivity : Activity() {
                 .setPositiveButton("Copy details") { _, _ -> Problems.copy(this, r + "\n\nDIAGNOSTICS (last lines):\n" + Diag.text().takeLast(4000)) }
                 .setNegativeButton("Close", null).show()
         }
+        Updater.autoCheck(this)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -952,6 +953,7 @@ class MainActivity : Activity() {
             menu.add(if (autoStop) "✓ Auto-stop at target" else "Auto-stop at target (off)")
             menu.add("Diagnostics")
             menu.add("Problem reports")
+            menu.add("Check for updates")
             menu.add("Bluetooth recorder")
             if (vault.tmEmail != null) menu.add("Change ThermoMaven sign-in")
             menu.add(if (vault.geEmail != null || vault.geRefreshToken != null) "Change GE sign-in" else "Connect GE oven")
@@ -972,6 +974,7 @@ class MainActivity : Activity() {
                     }
                     "Diagnostics" -> showDiagnostics()
                     "Problem reports" -> showProblems()
+                    "Check for updates" -> Updater.check(this@MainActivity, quiet = false)
                     "Bluetooth recorder" -> openBluetoothRecorder()
                     "Change ThermoMaven sign-in" -> askTmSignIn(null)
                     "Change GE sign-in", "Connect GE oven" -> askGeSignIn(null)
