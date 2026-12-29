@@ -45,6 +45,20 @@ class BleCapture(context: Context, private val cloudNow: () -> String) {
     var lines = 0
         private set
 
+    // --- read-only "talk" mode: send the BluFi handshake and decode the base's replies (never changes anything) ---
+    /** Identity for the handshake. [knownDeviceId] non-null uses instant "direct" mode; null pairs (OK button on the base). */
+    data class Talk(val userId: String, val knownDeviceId: String?, val onDeviceId: (String) -> Unit)
+    private var talk: Talk? = null
+    private var ff01: BluetoothGattCharacteristic? = null   // write
+    private var ff02: BluetoothGattCharacteristic? = null   // notify
+    private var reassembler = Blufi.Reassembler()
+    private var txSeq = 0
+    private var cmdSeq = 0
+    private var handshakeStarted = false
+    private var mtu = 23
+    private var statusCb: ((String) -> Unit)? = null
+    private val chunk get() = minOf(253, maxOf(20, mtu - 3 - 6))   // one fragment must fit one ATT write
+
     val available get() = adapter != null
     val enabled get() = adapter?.isEnabled == true
 
@@ -91,11 +105,18 @@ class BleCapture(context: Context, private val cloudNow: () -> String) {
 
     // ------------------------------------------------------------------ record
 
-    /** Connects to [f] and records until [stop] (or [maxSeconds]). [onStatus] gets short progress text. */
-    fun record(f: Found, maxSeconds: Int, onStatus: (String) -> Unit) {
+    /**
+     * Connects to [f] and records until [stop] (or [maxSeconds]). [onStatus] gets short progress text.
+     * With [talk] set, also sends the read-only BluFi handshake and decodes the base's replies.
+     */
+    fun record(f: Found, maxSeconds: Int, talk: Talk? = null, onStatus: (String) -> Unit) {
         stop()
+        this.talk = talk
+        statusCb = onStatus
+        reassembler = Blufi.Reassembler(); txSeq = 0; cmdSeq = 0; handshakeStarted = false; mtu = 23
+        ff01 = null; ff02 = null
         target = f.device.address
-        log("recording \"${f.name}\" — cloud now: ${cloudNow()}")
+        log("recording \"${f.name}\"${if (talk != null) " [talk]" else ""} — cloud now: ${cloudNow()}")
         onStatus("Connecting to ${f.name}…")
 
         // Its advertisements may carry readings too: keep listening to them while connected.
@@ -129,6 +150,7 @@ class BleCapture(context: Context, private val cloudNow: () -> String) {
     fun stop() {
         if (target != null) log("recording stopped")
         target = null
+        talk = null; ff01 = null; ff02 = null; handshakeStarted = false; reassembler.reset()
         stopScan()
         main.removeCallbacksAndMessages(null)
         runCatching { gatt?.disconnect() }
@@ -154,6 +176,7 @@ class BleCapture(context: Context, private val cloudNow: () -> String) {
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
             log("mtu $mtu (status $status)")
+            this@BleCapture.mtu = mtu
             g.discoverServices()
         }
 
@@ -164,6 +187,7 @@ class BleCapture(context: Context, private val cloudNow: () -> String) {
                 log("service ${s.uuid}")
                 for (c in s.characteristics) {
                     log("  char ${c.uuid} props=${props(c.properties)}")
+                    when (short(c.uuid)) { "ff01" -> ff01 = c; "ff02" -> ff02 = c }
                     if (c.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0) {
                         enqueue { g.readCharacteristic(c) }
                     }
@@ -205,17 +229,89 @@ class BleCapture(context: Context, private val cloudNow: () -> String) {
             log("listening to ${short(d.characteristic.uuid)} (status $status)")
             busy = false
             next()
+            // Once we're listening on ff02, send the handshake (read-only) so the base starts answering.
+            if (talk != null && short(d.characteristic.uuid) == "ff02" && !handshakeStarted) {
+                handshakeStarted = true
+                main.postDelayed({ startHandshake(g) }, 400)
+            }
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            if (short(c.uuid) == "ff01") log("wrote ff01 (status $status)")
+            busy = false
+            next()
         }
 
         @Deprecated("Deprecated in Java")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
             @Suppress("DEPRECATION")
-            log("notify ${short(c.uuid)}: ${hex(c.value)}")
+            onNotify(g, c, c.value)
         }
 
-        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
-            log("notify ${short(c.uuid)}: ${hex(value)}")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) =
+            onNotify(g, c, value)
+    }
+
+    // ------------------------------------------------------------------ talk (read-only)
+
+    private fun onNotify(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+        log("notify ${short(c.uuid)}: ${hex(value)}")
+        if (talk == null || short(c.uuid) != "ff02") return
+        val payload = runCatching { reassembler.push(value) }.getOrNull() ?: return
+        val json = Blufi.unpack(payload)
+        if (json == null) { log("decode failed (${payload.size} bytes): ${hex(payload).take(64)}…"); return }
+        Blufi.summarize(json)?.let { log(it) }
+        handleMessage(g, json)
+    }
+
+    /** First reply handling: pairing receipts (OK button) and the Pair result's device id. */
+    private fun handleMessage(g: BluetoothGatt, json: String) {
+        val o = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return
+        val type = o.optString("cmdType")
+        val data = o.optJSONObject("cmdData")
+        if (type == "device:cmd:receipt" && data != null && data.optInt("cmdError", -1) == 10) {
+            main.post { statusCb?.invoke("Press OK on the base now — the Bluetooth icon is flashing (a probe must be docked).") }
         }
+        if (type.equals("BT:Pair:Result", true) && data != null && data.optString("result").equals("success", true)) {
+            val id = data.optString("deviceId").ifBlank { o.optString("deviceId") }
+            if (id.isNotBlank()) { log("paired: deviceId $id"); talk?.onDeviceId?.invoke(id) }
+            main.post { statusCb?.invoke("Paired. Reading the probes over Bluetooth…") }
+        }
+    }
+
+    private fun startHandshake(g: BluetoothGatt) {
+        val t = talk ?: return
+        val mode = if (t.knownDeviceId != null) "direct" else "pair"
+        log("handshake: BT:apply:trust mode=$mode")
+        main.post { statusCb?.invoke(if (mode == "pair") "Pairing over Bluetooth — watch for the OK prompt on the base…" else "Connecting over Bluetooth…") }
+        sendCommand(g, "BT:apply:trust", Blufi.trust(t.userId, mode), t.knownDeviceId ?: "")
+    }
+
+    /** Builds a command, splits it into BluFi frames and writes them to ff01, one ATT write at a time. */
+    private fun sendCommand(g: BluetoothGatt, cmdType: String, cmdData: org.json.JSONObject, deviceId: String) {
+        val write = ff01 ?: run { log("no ff01 to write to"); return }
+        cmdSeq += 1
+        val json = Blufi.command(cmdType, cmdData, randomHex32(), cmdSeq, deviceId, System.currentTimeMillis())
+        val (frameList, next) = Blufi.frames(txSeq, Blufi.pack(json), chunk)
+        txSeq = next
+        log("send $cmdType (${frameList.size} frame${if (frameList.size == 1) "" else "s"})")
+        for (fr in frameList) enqueue { writeFrame(g, write, fr) }
+        next()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun writeFrame(g: BluetoothGatt, c: BluetoothGattCharacteristic, bytes: ByteArray): Boolean =
+        if (Build.VERSION.SDK_INT >= 33)
+            g.writeCharacteristic(c, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+        else {
+            c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            c.value = bytes
+            g.writeCharacteristic(c)
+        }
+
+    private fun randomHex32(): String {
+        val b = ByteArray(16); java.security.SecureRandom().nextBytes(b)
+        return b.joinToString("") { "%02x".format(it) }
     }
 
     /** Bluetooth allows one operation at a time: run the next one when the last one answers. */

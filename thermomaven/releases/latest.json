@@ -1,6 +1,6 @@
 {
-  "versionCode": 14,
-  "versionName": "2.9",
+  "versionCode": 15,
+  "versionName": "2.10",
   "apk": "thermomaven/releases/ThermoMaven.apk",
-  "notes": "Removed the 'Probes at another house' help — a real Bluetooth Wi-Fi-change feature is coming to replace it."
+  "notes": "New (beta): ⚙ → 'Read probes over Bluetooth' reads your probes straight from the base over Bluetooth, no internet needed. First time, press OK on the base when it asks. This is an experiment — share Diagnostics if the readings look off."
 }

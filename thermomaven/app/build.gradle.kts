@@ -11,8 +11,8 @@ android {
         applicationId = "com.bsippel.thermo"
         minSdk = 29
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.9"
+        versionCode = 15
+        versionName = "2.10"
     }
 
     // Always sign with the repo's shared key so a new version installs over the old one.
@@ -49,6 +49,8 @@ dependencies {
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
     // The GE oven is reached over a websocket.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Decodes the zstd-compressed JSON the thermometer sends over Bluetooth (pure Java, no native libs).
+    implementation("io.airlift:aircompressor:0.27")
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is a stub in local unit tests; this is the real thing.
     testImplementation("org.json:json:20240303")

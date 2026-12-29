@@ -78,6 +78,7 @@ class MainActivity : Activity() {
     private val use = booleanArrayOf(true, true, true)
 
     private var ble: BleCapture? = null
+    private var bleTalk = false   // true = "Read probes over Bluetooth" (sends the read-only handshake)
 
     // Auto-stop: cooks that reached their target (by AutoStop.key), and whether it turned the oven off.
     private val reachedCooks = mutableSetOf<String>()
@@ -978,6 +979,7 @@ class MainActivity : Activity() {
             menu.add("Diagnostics")
             menu.add("Problem reports")
             menu.add("Check for updates")
+            menu.add("Read probes over Bluetooth (beta)")
             menu.add("Bluetooth recorder")
             if (vault.tmEmail != null) menu.add("Change ThermoMaven sign-in")
             menu.add(if (vault.geEmail != null || vault.geRefreshToken != null) "Change GE sign-in" else "Connect GE oven")
@@ -1000,7 +1002,8 @@ class MainActivity : Activity() {
                     "Diagnostics" -> showDiagnostics()
                     "Problem reports" -> showProblems()
                     "Check for updates" -> Updater.check(this@MainActivity, quiet = false)
-                    "Bluetooth recorder" -> openBluetoothRecorder()
+                    "Read probes over Bluetooth (beta)" -> { bleTalk = true; openBluetoothRecorder() }
+                    "Bluetooth recorder" -> { bleTalk = false; openBluetoothRecorder() }
                     "Change ThermoMaven sign-in" -> askTmSignIn(null)
                     "Change GE sign-in", "Connect GE oven" -> askGeSignIn(null)
                     "Sign out of ThermoMaven" -> {
@@ -1116,8 +1119,18 @@ class MainActivity : Activity() {
         if (!cap.available) return toast("This phone has no Bluetooth")
         if (!cap.enabled) return toast("Turn on Bluetooth first")
 
+        val talk = bleTalk
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
-        box.addView(text("ThermoMaven doesn't publish how the thermometer talks over Bluetooth. This records what " +
+        box.addView(text(if (talk)
+            "Reads your probes straight from the base over Bluetooth — no internet needed. First time, it " +
+            "pairs: when it asks, press OK on the base (the Bluetooth icon flashes) with a probe in the dock.\n\n" +
+            "1. Close the ThermoMaven app (the base talks to one phone at a time).\n" +
+            "2. Tap Search, then your base (★ TM-WT07-…).\n" +
+            "3. If it asks, press OK on the base.\n" +
+            "4. Watch the readings in ⋮ → Diagnostics. If something's off, Share that to me." +
+            (if (android.os.Build.VERSION.SDK_INT < 31) "\n\nThis phone also needs Location turned on to search." else "")
+        else
+            "ThermoMaven doesn't publish how the thermometer talks over Bluetooth. This records what " +
             "it sends, so Bluetooth readings can be added. It only listens and never changes anything.\n\n" +
             "1. Close the ThermoMaven app (the thermometer may talk to one phone at a time).\n" +
             "2. Take a probe out of the dock and warm it in your hand, so the numbers change.\n" +
@@ -1141,7 +1154,12 @@ class MainActivity : Activity() {
                     text = (if (f.likely) "★ " else "") + "${f.name}  (signal ${f.rssi})"
                     setOnClickListener {
                         list.removeAllViews(); search.isEnabled = false; stop.visibility = View.VISIBLE
-                        cap.record(f, 10 * 60) { msg -> status.text = msg }
+                        val cfg = if (talk) BleCapture.Talk(
+                            userId = bleUserId(),
+                            knownDeviceId = vault.get("ble.deviceId"),
+                            onDeviceId = { id -> vault.put("ble.deviceId", id) },
+                        ) else null
+                        cap.record(f, 10 * 60, cfg) { msg -> status.text = msg }
                     }
                 })
             }) {
@@ -1155,12 +1173,17 @@ class MainActivity : Activity() {
             stop.visibility = View.GONE; search.isEnabled = true
             status.text = "Recorded ${cap.lines} lines. Now ⋮ → Diagnostics → Share."
         }
-        AlertDialog.Builder(this).setTitle("Bluetooth recorder")
+        AlertDialog.Builder(this).setTitle(if (talk) "Read probes over Bluetooth" else "Bluetooth recorder")
             .setView(ScrollView(this).apply { addView(box) })
             .setNegativeButton("Close", null)
             .setOnDismissListener { cap.stop() }
             .show()
     }
+
+    /** A stable random id this phone uses to pair with the base over Bluetooth (18 digits, like the real one). */
+    private fun bleUserId(): String = vault.get("ble.userId") ?: buildString {
+        append('1'); repeat(17) { append(('0'..'9').random()) }
+    }.also { vault.put("ble.userId", it) }
 
     /** The log, with Share (to send it to whoever is fixing things) and Clear. */
     // ------------------------------------------------------------------ Auto-stop
