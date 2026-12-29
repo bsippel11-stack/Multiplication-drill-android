@@ -1,6 +1,6 @@
 {
-  "versionCode": 12,
-  "versionName": "2.7",
+  "versionCode": 13,
+  "versionName": "2.8",
   "apk": "thermomaven/releases/ThermoMaven.apk",
-  "notes": "Fixes a crash when opening ⚙ → Home Wi-Fi (the app was missing the permission to read which network you're on). Reading your Wi-Fi can no longer crash the app."
+  "notes": "Home Wi-Fi now reads your network name correctly (Android 12+ was hiding it). If it still can't read it, you can type your Wi-Fi name in by hand."
 }

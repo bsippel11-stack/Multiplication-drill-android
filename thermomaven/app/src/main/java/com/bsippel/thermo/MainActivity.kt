@@ -1079,14 +1079,26 @@ class MainActivity : Activity() {
             return
         }
         val now = Wifi.ssid(this)
-        if (now == null) {
-            AlertDialog.Builder(this).setTitle("Can't read your Wi-Fi")
-                .setMessage("Make sure you're connected to Wi-Fi and Location is turned on, then try again.")
-                .setPositiveButton("OK", null).show()
-            return
-        }
+        if (now == null) { typeHomeWifi(); return }
         vault.put("home.ssid", now)
         toast("Home Wi-Fi set to \"$now\"")
+    }
+
+    /** Fallback for when Android won't reveal the network name: let them type it. */
+    private fun typeHomeWifi() {
+        val field = EditText(this).apply {
+            setText(vault.get("home.ssid").orEmpty()); hint = "Home Wi-Fi name"; isSingleLine = true
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Type your home Wi-Fi name")
+            .setMessage("Android wouldn't hand the app your network name. Make sure Location is on and the app's Location is set to \"Precise\" (Settings › Apps › Probity › Permissions › Location). Or just type it exactly as it shows in Wi-Fi settings.")
+            .setView(field)
+            .setPositiveButton("Save") { _, _ ->
+                val name = field.text.toString().trim()
+                if (name.isNotBlank()) { vault.put("home.ssid", name); toast("Home Wi-Fi set to \"$name\"") }
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun blePermissions(): Array<String> = if (android.os.Build.VERSION.SDK_INT >= 31)

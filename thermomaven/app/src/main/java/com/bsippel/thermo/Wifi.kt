@@ -13,13 +13,28 @@ object Wifi {
      * Android only reveals the SSID when the app has the Location permission and Location is turned on.
      */
     fun ssid(context: Context): String? = runCatching {
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return null
-        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null
-        val info = (caps.transportInfo as? WifiInfo)
-            ?: @Suppress("DEPRECATION") (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.connectionInfo
-        val raw = info?.ssid ?: return null
-        val name = raw.trim('"')
-        if (name.isBlank() || name == WifiManager.UNKNOWN_SSID || name == "0x") null else name
+        val app = context.applicationContext
+        // WifiManager first: on Android 12+ the active network's transportInfo comes back redacted
+        // ("<unknown ssid>") on a plain synchronous read, while this returns the real name once the app
+        // has the Location permission and Location is on. Deprecated, but still the reliable read.
+        @Suppress("DEPRECATION")
+        clean((app.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.connectionInfo?.ssid)?.let { return@runCatching it }
+        // Fallback: the active Wi-Fi network's WifiInfo (often redacted on 12+, but try anyway).
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return@runCatching null
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching null
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return@runCatching null
+        clean((caps.transportInfo as? WifiInfo)?.ssid)
     }.getOrNull()  // a missing permission or a vendor quirk must never crash the app from a status read
+
+    /** Whether the phone is on Wi-Fi at all (even when the name can't be read). */
+    fun onWifi(context: Context): Boolean = runCatching {
+        val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java) ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }.getOrDefault(false)
+
+    private fun clean(raw: String?): String? {
+        val name = raw?.trim('"') ?: return null
+        return if (name.isBlank() || name == WifiManager.UNKNOWN_SSID || name == "0x") null else name
+    }
 }
