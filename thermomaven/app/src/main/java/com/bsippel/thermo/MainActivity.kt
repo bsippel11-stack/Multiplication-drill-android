@@ -975,7 +975,6 @@ class MainActivity : Activity() {
             menu.add(if (vault.celsius) "Show °F" else "Show °C")
             menu.add(if (autoStop) "✓ Auto-stop at target" else "Auto-stop at target (off)")
             menu.add(if (vault.get("home.ssid") != null) "Home Wi-Fi (on)" else "Home Wi-Fi (off)")
-            menu.add("Probes at another house")
             menu.add("Diagnostics")
             menu.add("Problem reports")
             menu.add("Check for updates")
@@ -998,7 +997,6 @@ class MainActivity : Activity() {
                         checkAutoStop()
                     }
                     "Home Wi-Fi (on)", "Home Wi-Fi (off)" -> homeWifiDialog()
-                    "Probes at another house" -> awayHelpDialog()
                     "Diagnostics" -> showDiagnostics()
                     "Problem reports" -> showProblems()
                     "Check for updates" -> Updater.check(this@MainActivity, quiet = false)
@@ -1052,25 +1050,6 @@ class MainActivity : Activity() {
         if (home != null) b.setNeutralButton("Turn off") { _, _ -> vault.put("home.ssid", null); toast("Home Wi-Fi check turned off") }
         b.setNegativeButton("Close", null)
         b.show()
-    }
-
-    /** Explains how to use the probes away from home — the base's Wi-Fi is set in ThermoMaven's own app, not here. */
-    private fun awayHelpDialog() {
-        AlertDialog.Builder(this).setTitle("Using the probes away from home")
-            .setMessage("The probes don't reach the internet themselves — they talk to the base (the dock), and the " +
-                "BASE is what sends readings to ThermoMaven's cloud over Wi-Fi. This app just reads that cloud, so your " +
-                "phone can be on any network.\n\n" +
-                "The catch: the base only knows YOUR home Wi-Fi. At another house that network isn't there, so the base " +
-                "has no internet and nothing shows up — it can't use cell data on its own.\n\n" +
-                "Best fix — use your phone's hotspot (works anywhere):\n" +
-                "1. Turn on your phone's hotspot (set it to 2.4 GHz).\n" +
-                "2. In the ThermoMaven app, run the base's Wi-Fi setup once and pick your hotspot as its network.\n" +
-                "3. From then on, wherever you are, turn the hotspot on — the base joins it and goes online through your " +
-                "cell data, and the probes appear here.\n\n" +
-                "Or just add the other house's Wi-Fi to the base in the ThermoMaven app (you'll need their password).\n\n" +
-                "The base's Wi-Fi setup is done over Bluetooth by ThermoMaven's own app — they don't publish how, and " +
-                "Android won't hand any app your saved Wi-Fi passwords, so this app can't change it for you.")
-            .setPositiveButton("Got it", null).show()
     }
 
     private fun setHomeWifiFromCurrent() {
