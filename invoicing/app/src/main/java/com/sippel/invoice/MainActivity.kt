@@ -2277,13 +2277,13 @@ class MainActivity : Activity() {
                 addView(line("Hours worked (${r.trips} trip${if (r.trips == 1) "" else "s"})", Summary.hoursText(r.hours), 17f, true))
                 addView(line("Revenue per hour", r.rate()?.let { usd(it) + "/hr" } ?: "—", 16f))
                 addView(line("Profit per hour", r.profitRate()?.let { usd(it) + "/hr" } ?: "—", 16f, true))
-                addView(label("Hours come from trips: from leaving until you're home or start the next job (driving and time on site).", 12f).apply { alpha = 0.7f })
+                addView(label("Hours come from trips tied to an invoice or quote: from leaving until you're home or start the next job (driving and time on site). Errands aren't counted — only job trips, start to finish.", 12f).apply { alpha = 0.7f })
                 if (r.longTrips > 0) addView(label("⚠ ${r.longTrips} trip${if (r.longTrips == 1) " was" else "s were"} left running over " +
                     "${Summary.MAX_TRIP_HOURS.toInt()} hours: counted as ${Summary.MAX_TRIP_HOURS.toInt()}. Fix the times under Expenses (tap the trip).", 13f))
             }
             section("🚗 Mileage").apply {
                 addView(line("Miles driven", "${miles(r.miles)} mi", 17f, true))
-                if (r.trips > 0) addView(line("   average per trip", "${miles(r.miles / r.trips)} mi", 14f))
+                if (r.allTrips > 0) addView(line("   average per trip", "${miles(r.miles / r.allTrips)} mi", 14f))
                 if (r.invoices > 0) addView(line("   on invoiced jobs", "${miles(r.jobs.sumOf { it.miles })} mi", 14f))
             }
             if (r.jobs.isNotEmpty()) {

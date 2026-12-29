@@ -37,12 +37,25 @@ class SummaryTest {
         assertEquals(mapOf("Tools" to "120.00".toBigDecimal()), r.receipts)
         assertEquals("855.50", r.expenses.toPlainString())       // 675.50 + 60 gas + 120 tools
         assertEquals("944.50", r.profit.toPlainString())
-        assertEquals(19.0, r.hours, 0.001)                        // 5 + 2 + 12 (capped)
-        assertEquals(1, r.longTrips)
-        assertEquals(35.0, r.miles, 0.001)
-        assertEquals("94.74", r.rate()!!.toPlainString())        // 1800 / 19
+        assertEquals(7.0, r.hours, 0.001)                         // 5 + 2 only — the 12h errand is NOT counted toward hours
+        assertEquals(2, r.trips)                                  // invoice-tied trips (a, b); the errand isn't one
+        assertEquals(3, r.allTrips)                               // every trip in the period, errand included (for the mileage average)
+        assertEquals(0, r.longTrips)                              // the only over-12h trip was the errand, which is excluded
+        assertEquals(35.0, r.miles, 0.001)                        // miles still count every trip (errands burn gas): 22 + 8 + 5
+        assertEquals("257.14", r.rate()!!.toPlainString())       // 1800 / 7 — errand hours don't dilute the rate
         assertEquals("300.00", r.jobs.first { it.job.id == "a" }.rate()!!.toPlainString()) // 1500 / 5 h
         assertNull(Summary.perHour(r.revenue, 0.0))
         assertEquals("5h 30m", Summary.hoursText(5.5))
+    }
+
+    @Test fun billableTripsStillCapAtTwelveHours() {
+        val inv = Job(id = "a", invoice = Invoice(kind = "Invoice", items = listOf(Item("Job", "1000"))), pdfAt = at("2026-12-10", 15))
+        val trips = listOf(
+            Trip(jobId = "a", start = at("2026-12-10", 6), end = at("2026-12-11", 6), miles = 10.0), // left running on a job: 24h → capped
+        )
+        val r = Summary.build(listOf(inv), trips, emptyList(), LocalDate.parse("2026-12-01"), LocalDate.parse("2026-12-31"), zone)
+        assertEquals(12.0, r.hours, 0.001)   // capped at MAX_TRIP_HOURS, because it IS an invoice-tied trip
+        assertEquals(1, r.longTrips)
+        assertEquals(1, r.trips)
     }
 }

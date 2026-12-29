@@ -1,6 +1,6 @@
 {
-  "versionCode": 48,
-  "versionName": "2.46",
+  "versionCode": 49,
+  "versionName": "2.47",
   "apk": "invoicing/releases/Invoicing.apk",
-  "notes": "Settings now opens from the ⚙ cog in the top-right of the home screen (instead of a button at the bottom). Added in-app updates: a 'Check for updates' button in the Settings header, plus a quiet daily check that offers any new version — no more installing updates by hand."
+  "notes": "Your hourly rate (Summary) now counts only trips tied to an invoice or quote, start to finish. Errands (parts runs, etc.) no longer dilute your $/hr. Miles still count every trip."
 }
