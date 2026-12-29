@@ -104,6 +104,7 @@ class PlayerService : MediaLibraryService() {
                 changed()
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { learnDuration(); save(); changed() }
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) { saveEmbeddedCover(mediaMetadata); changed() }
             override fun onPlayerError(e: PlaybackException) {
                 error = e
                 Problems.save(this@PlayerService, Problems.report("Playing \"${book?.title}\"", e,
@@ -341,6 +342,19 @@ class PlayerService : MediaLibraryService() {
         if (f.durationMs <= 0L || kotlin.math.abs(f.durationMs - dur) > 2000) {
             val files = b.files.toMutableList().apply { this[i] = f.copy(durationMs = dur) }
             book = Store.update(this, b.id) { it?.copy(files = files) } ?: b
+            changed()
+        }
+    }
+
+    /** If a book has no saved cover, use the one embedded in the file (what the lock screen / notification already show). */
+    private fun saveEmbeddedCover(md: MediaMetadata) {
+        val b = book ?: return
+        if (b.cover.isNotBlank() && java.io.File(b.cover).isFile) return
+        val data = md.artworkData ?: return
+        runCatching {
+            val f = java.io.File(Store.folder(this, b.id).apply { mkdirs() }, "cover.jpg")
+            f.writeBytes(data)
+            book = Store.update(this, b.id) { it?.copy(cover = f.absolutePath) } ?: b
             changed()
         }
     }

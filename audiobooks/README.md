@@ -146,3 +146,7 @@ blocks, and turning the phone on each screen.
   "0 s", e.g. an m4b whose length wasn't read). The player now backfills the true duration on load (STATE_READY /
   item transition) and `skip` works on the player's own timeline; `seekGlobal` falls back to the player's length so a
   target is never clamped to 0. Also enabled MP3 constant-bitrate seeking for VBR MP3s with no seek index.
+- **3.11** (36): books with a blank cover in the app (e.g. an m4b whose art the tag scanner missed) now pick up the
+  cover embedded in the file — the player saves `mediaMetadata.artworkData` (the same art the lock screen /
+  notification / Android Auto show) as the book's cover when it has none. Cover resolution order is embedded →
+  cover.jpg beside the file → Claude/Google lookup; the player closes the m4b-embedded gap the scanner left.

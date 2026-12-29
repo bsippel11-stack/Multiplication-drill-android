@@ -1,6 +1,6 @@
 {
-  "versionCode": 35,
-  "versionName": "3.10",
+  "versionCode": 36,
+  "versionName": "3.11",
   "apk": "audiobooks/releases/Audiobooks.apk",
-  "notes": "Fixes a book that jumped back to the start when you skipped or changed chapters (its length hadn't been read, so it showed '0 s'). The app now reads the real length from the player and skips on the player's own timeline. Play the affected book once and its length fills in."
+  "notes": "Books that showed a blank cover in the app (like Reunion) now get their cover. The player reads the picture embedded in the file — the same one the lock screen and Android Auto already show — and saves it. Cover order is: embedded art first, then a cover.jpg beside the file, then a Claude lookup. Open the book once to fill its cover in."
 }
