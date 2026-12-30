@@ -290,6 +290,10 @@ class Settings(context: Context) {
     var reviewMessage: String
         get() = p.getString("reviewMessage", null) ?: DEFAULT_REVIEW_MSG
         set(v) = p.edit().putString("reviewMessage", v).apply()
+    /** The "on my way" text sent from a customer's page. {name} = first name, {eta} = the time picked. */
+    var onMyWayMessage: String
+        get() = p.getString("onMyWayMessage", null) ?: DEFAULT_ON_MY_WAY
+        set(v) = p.edit().putString("onMyWayMessage", v).apply()
     /** The Google Calendar visits go in. */
     var calendarName: String
         get() = p.getString("calendarName", null)?.takeIf { it.isNotBlank() } ?: "Brachaett"
@@ -332,14 +336,35 @@ class Settings(context: Context) {
         p.edit().putString("prices", o.toString()).apply()
     }
 
+    /**
+     * Flat-rate price book: a set price for a standard item that fills in automatically when you pick
+     * it on an invoice. "" = not set, so the last price charged is used instead.
+     */
+    fun flatRate(item: String): String {
+        val o = runCatching { JSONObject(p.getString("flatRates", "{}")!!) }.getOrDefault(JSONObject())
+        return o.optString(key(item))
+    }
+
+    /** Sets (or, with a blank/zero price, clears) the flat rate for an item. Prices are stored plain ("450"). */
+    fun setFlatRate(item: String, price: String) {
+        val o = runCatching { JSONObject(p.getString("flatRates", "{}")!!) }.getOrDefault(JSONObject())
+        val clean = Invoice.money(price)?.takeIf { it.signum() > 0 }?.let { Invoice.plain(it) } ?: ""
+        if (clean.isEmpty()) o.remove(key(item)) else o.put(key(item), clean)
+        p.edit().putString("flatRates", o.toString()).apply()
+    }
+
     private fun key(item: String) = item.trim().lowercase()
 
     companion object {
         const val SERVICE_CALL = "Service call"
         const val DEFAULT_REVIEW_MSG = "Hi {name}, thanks again for letting Sippel Plumbing help out! " +
             "If we did right by you, a quick Google review would mean a lot to a small local business: {link}"
-        val STANDARD_ITEMS = listOf("Service call", "Water heater", "Sump pump", "Garbage disposal", "Toilet install",
-            "Toilet repair", "Sink repair", "Sink install")
+        const val DEFAULT_ON_MY_WAY = "Hi {name}, it's Brett with Sippel Plumbing — I'm on my way, I'll be there {eta}. See you soon!"
+        val STANDARD_ITEMS = listOf(
+            "Service call", "Water heater (tank)", "Water heater (tankless)", "Toilet install", "Toilet repair",
+            "Kitchen faucet", "Bathroom faucet", "Shower valve repair", "Shower valve replace", "Sink install",
+            "Sink repair", "Garbage disposal", "Dishwasher hookup", "Sump pump", "Ejector pump", "Leak repair",
+            "Pipe repair", "Shut-off valve", "Pressure reducing valve", "Outdoor spigot", "Gas line hookup", "Water softener")
 
         /** 890 Broadway Ave, Lakewood (the point the web tool measured mileage to). */
         const val HOME_LAT = 42.22915214285841

@@ -1042,9 +1042,14 @@ class MainActivity : Activity() {
         val items = settings.standardItems
         // Already on the invoice? Then this is another one: use the price for a second one.
         fun nth(item: String) = 1 + all.count { it !== desc && it.text.toString().trim().equals(item, true) }
+        // Flat-rate price book wins; otherwise the last price charged (a second one keeps its own price).
+        fun priceFor(item: String, n: Int): String {
+            val flat = settings.flatRate(item)
+            return if (n > 1) settings.lastPrice(item, n).ifEmpty { flat } else flat.ifEmpty { settings.lastPrice(item) }
+        }
         val labels = items.map { item ->
             val n = nth(item)
-            val p = settings.lastPrice(item, n)
+            val p = priceFor(item, n)
             when {
                 p.isEmpty() -> item
                 n > 1 -> "$item (another one)  ·  $$p"
@@ -1054,7 +1059,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Standard items")
             .setItems(labels) { _, i ->
                 desc.setText(items[i])
-                val p = settings.lastPrice(items[i], nth(items[i]))
+                val p = priceFor(items[i], nth(items[i]))
                 if (p.isNotEmpty()) amount.setText(p)
                 amount.requestFocus()
                 amount.setSelection(amount.text.length)
@@ -1791,6 +1796,7 @@ class MainActivity : Activity() {
             b(r1, "💬 Text") { runCatching { startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(p.phone)))) } }
         }
         if (p.street.isNotBlank()) b(r1, "🚗 Go") { CaptureActivity.navigate(this, p.address()) }
+        if (p.phone.isNotBlank()) info.addView(button("🚗 Text \"On my way\"", filled = false) { onMyWay(p.phone, p.name) }, lp(top = 6))
         if (p.phone.isNotBlank()) info.addView(button("⭐ Ask for a review", filled = false) { askReview(p) }, lp(top = 6))
 
         val r2 = hrow()
@@ -1864,6 +1870,24 @@ class MainActivity : Activity() {
             getSharedPreferences("reviewsAsked", MODE_PRIVATE).edit().putLong(p.key, System.currentTimeMillis()).apply()
             Problems.step("asked a customer for a review")
         }.onFailure { toast("Couldn't open Messages: ${it.message}") }
+    }
+
+    /** Pick an ETA, then open Messages with an "on my way" text to the customer. */
+    private fun onMyWay(phone: String, name: String) {
+        if (phone.isBlank()) { toast("No phone number for them."); return }
+        val first = name.trim().substringBefore(' ').ifBlank { "there" }
+        val choices = listOf("Right now" to 0, "~15 minutes" to 15, "~30 minutes" to 30, "~45 minutes" to 45, "~1 hour" to 60)
+        AlertDialog.Builder(this).setTitle("On my way — when?")
+            .setItems(choices.map { it.first }.toTypedArray()) { _, i ->
+                val mins = choices[i].second
+                val eta = if (mins == 0) "in a few minutes" else "in about $mins minutes (around ${timeOf(System.currentTimeMillis() + mins * 60_000L)})"
+                val text = settings.onMyWayMessage.replace("{name}", first).replace("{eta}", eta)
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(phone))).putExtra("sms_body", text))
+                    Problems.step("texted on-my-way")
+                }.onFailure { toast("Couldn't open Messages: ${it.message}") }
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
     /** Past customers with a phone, newest first; one tap texts them a thank-you + your Google review link. */
@@ -2484,6 +2508,23 @@ class MainActivity : Activity() {
         val items = field("Items", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
             settings.standardItems.joinToString("\n")).apply { gravity = Gravity.TOP or Gravity.START }
 
+        header("Flat-rate price book")
+        col.addView(label("Set a flat price for a job and it fills in automatically when you pick that item on an " +
+            "invoice. Leave one blank to keep using the last price you charged for it.", 14f))
+        val rateFields = LinkedHashMap<String, EditText>()
+        for (item in settings.standardItems) {
+            val rowv = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            rowv.addView(label(item, 15f), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val priceField = EditText(this).apply {
+                hint = "$"; textSize = 16f; isSingleLine = true
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setText(settings.flatRate(item))
+            }
+            rowv.addView(priceField, LinearLayout.LayoutParams(dp(120), LinearLayout.LayoutParams.WRAP_CONTENT))
+            rateFields[item] = priceField
+            col.addView(rowv, lp(top = 6))
+        }
+
         header("Google Sheet")
         val url = field("Sheet link (Web app URL)", InputType.TYPE_TEXT_VARIATION_URI, settings.sheetUrl)
         val status = label("", 14f)
@@ -2765,12 +2806,19 @@ class MainActivity : Activity() {
         val reviewMsg = field("Message", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE, settings.reviewMessage)
             .apply { gravity = Gravity.TOP or Gravity.START }
 
+        header("\"On my way\" text")
+        col.addView(label("Sent from a customer's page after you pick an ETA. {name} = first name, {eta} = the time you pick.", 14f))
+        val onMyWayMsg = field("Message", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE, settings.onMyWayMessage)
+            .apply { gravity = Gravity.TOP or Gravity.START }
+
         col.addView(label("Sippel Plumbing ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · checks for updates automatically.", 13f)
             .apply { alpha = 0.7f }, lp(top = 20))
 
         leaving = {
             settings.reviewLink = reviewLink.text.toString()
             settings.reviewMessage = reviewMsg.text.toString().trim().ifEmpty { Settings.DEFAULT_REVIEW_MSG }
+            settings.onMyWayMessage = onMyWayMsg.text.toString().trim().ifEmpty { Settings.DEFAULT_ON_MY_WAY }
+            rateFields.forEach { (item, f) -> settings.setFlatRate(item, f.text.toString()) }
             settings.payableTo = payable.text.toString().trim().ifEmpty { settings.payableTo }
             settings.payableAddress = address.text.toString().trim().ifEmpty { settings.payableAddress }
             settings.sheetUrl = url.text.toString()

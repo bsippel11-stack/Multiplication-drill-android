@@ -1,6 +1,6 @@
 {
-  "versionCode": 50,
-  "versionName": "2.48",
+  "versionCode": 51,
+  "versionName": "2.49",
   "apk": "invoicing/releases/Invoicing.apk",
-  "notes": "New: ⭐ Ask past customers for reviews. One tap texts a past customer a thank-you + your Google review link (set it once in Settings → Reviews). Find it on the home screen and on each customer's page. Reviews are the #1 free way to get found on Google."
+  "notes": "New: Flat-rate price book — set a price per job in Settings and it fills in automatically when you pick that item on an invoice (plus a bigger standard-items list). New: 🚗 \"On my way\" text — from a customer's page, pick an ETA and it texts them you're on the way. Both message templates are editable in Settings."
 }

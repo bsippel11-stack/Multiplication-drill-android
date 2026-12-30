@@ -65,4 +65,16 @@ class PricesTest {
         assertEquals("350", s.lastPrice("Toilet install", 2))
         assertEquals("120", s.apply { rememberPrices(listOf(Item("Sink repair", "120"))) }.lastPrice("Sink repair", 2))
     }
+
+    @Test fun flatRatePriceBook() {
+        val s = Settings(RuntimeEnvironment.getApplication())
+        assertEquals("", s.flatRate("Water heater (tank)"))
+        s.setFlatRate("Water heater (tank)", "$650.00")
+        assertEquals("650", s.flatRate("Water heater (tank)"))        // stored plain, case-insensitive
+        assertEquals("650", s.flatRate("water heater (tank)"))
+        s.setFlatRate("Water heater (tank)", "")                      // blank clears it
+        assertEquals("", s.flatRate("Water heater (tank)"))
+        s.setFlatRate("Toilet install", "0")                         // zero clears it too
+        assertEquals("", s.flatRate("Toilet install"))
+    }
 }
