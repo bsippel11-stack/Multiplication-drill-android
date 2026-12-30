@@ -313,6 +313,7 @@ class MainActivity : Activity() {
         row("📷 Scan receipt" to { scanReceipt() }, "🧾 Expenses" to { show({ historyScreen() }) })
         row("💲 Parts & prices" to { show({ partsScreen(null) }) })
         row("🔎 Find a customer or job" to { show({ customersScreen() }) })
+        row("⭐ Ask past customers for reviews" to { show({ reviewsScreen() }) })
 
         val today = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis
         // Visits from today on, and every quote (work not done yet), scheduled or not.
@@ -1790,6 +1791,7 @@ class MainActivity : Activity() {
             b(r1, "💬 Text") { runCatching { startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(p.phone)))) } }
         }
         if (p.street.isNotBlank()) b(r1, "🚗 Go") { CaptureActivity.navigate(this, p.address()) }
+        if (p.phone.isNotBlank()) info.addView(button("⭐ Ask for a review", filled = false) { askReview(p) }, lp(top = 6))
 
         val r2 = hrow()
         r2.addView(button("📋 New quote", filled = true) { newJobFor(p, Invoice.KINDS[0]) }, LinearLayout.LayoutParams(0, dp(52), 1f))
@@ -1846,6 +1848,70 @@ class MainActivity : Activity() {
             }
         }
         if (p.old != null) col.addView(label("Also in your old tracker.", 12f).apply { alpha = 0.6f }, lp(top = 12))
+    }
+
+    /** Fills the review text: {name} = first name, {link} = your review link (dropped if you haven't set one yet). */
+    private fun reviewText(first: String): String {
+        val link = settings.reviewLink
+        val body = settings.reviewMessage.replace("{name}", first)
+        return (if (link.isNotBlank()) body.replace("{link}", link) else body.replace(Regex("[\\s:]*\\{link\\}"), "")).trim()
+    }
+
+    private fun askReview(p: Customers.Profile) {
+        val first = p.name.trim().substringBefore(' ').ifBlank { "there" }
+        runCatching {
+            startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(p.phone))).putExtra("sms_body", reviewText(first)))
+            getSharedPreferences("reviewsAsked", MODE_PRIVATE).edit().putLong(p.key, System.currentTimeMillis()).apply()
+            Problems.step("asked a customer for a review")
+        }.onFailure { toast("Couldn't open Messages: ${it.message}") }
+    }
+
+    /** Past customers with a phone, newest first; one tap texts them a thank-you + your Google review link. */
+    private fun reviewsScreen() {
+        page("Ask for reviews")
+        Problems.step("reviews screen")
+        if (settings.reviewLink.isBlank()) {
+            val setup = card()
+            setup.addView(label("Add your Google review link first", 16f, bold = true))
+            setup.addView(label("Open Google Maps, search Sippel Plumbing, tap your business profile → \"Ask for reviews\", and copy the link. Paste it here once and every text includes it.", 14f))
+            val rr = hrow()
+            rr.addView(button("Paste review link", filled = true) {
+                val clip = getSystemService(ClipboardManager::class.java).primaryClip
+                val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+                if (text.startsWith("http")) { settings.reviewLink = text; toast("Saved"); show({ reviewsScreen() }) }
+                else toast("Copy your Google review link first")
+            }, LinearLayout.LayoutParams(0, dp(52), 1f))
+            rr.addView(button("Open settings", filled = false) { show({ settingsScreen() }) },
+                LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
+            col.addView(setup, lp(top = 4))
+            col.addView(label("You can still send asks now — they just won't include the link until you add it.", 13f).apply { alpha = 0.7f }, lp(top = 6))
+        }
+        val search = EditText(this).apply { hint = "Find a customer"; textSize = 17f; isSingleLine = true }
+        col.addView(search, lp(top = 8))
+        val count = label("", 13f).apply { alpha = 0.7f }
+        col.addView(count)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(list)
+        val asked = getSharedPreferences("reviewsAsked", MODE_PRIVATE)
+        val all = Customers.profiles(store.jobs(), store.customers()).filter { it.phone.isNotBlank() }
+        fun draw() {
+            val found = Customers.search(all, search.text.toString())
+                .sortedWith(compareBy<Customers.Profile> { asked.getLong(it.key, 0) > 0 }.thenByDescending { it.lastSeen })
+            count.text = "${found.size} customer${if (found.size == 1) "" else "s"} with a phone number · not-yet-asked first"
+            list.removeAllViews()
+            for (p in found.take(80)) {
+                val c = card()
+                c.addView(label(p.name.ifBlank { p.phone }, 17f, bold = true))
+                c.addView(label(listOf(p.phone, if (p.jobs.isNotEmpty()) "last ${dateOf(p.lastSeen)}" else "old customer").joinToString(" · "), 13f))
+                val askedAt = asked.getLong(p.key, 0)
+                if (askedAt > 0) c.addView(label("✓ Asked ${dateOf(askedAt)}", 13f).apply { setTextColor(0xFF2F7D4F.toInt()) })
+                c.addView(button(if (askedAt > 0) "Ask again" else "⭐ Ask for a review", filled = askedAt == 0L) { askReview(p); draw() }, lp(top = 8))
+                list.addView(c, lp(top = 6))
+            }
+            if (found.isEmpty()) list.addView(label("No customers with a phone number yet.", 14f), lp(top = 8))
+        }
+        search.addTextChangedListener(watcher { draw() })
+        draw()
     }
 
     private fun newJobFor(p: Customers.Profile, kind: String) {
@@ -2688,10 +2754,23 @@ class MainActivity : Activity() {
             "with the first time. Pick \"Sippel Plumbing\" and \"Always\". If it goes straight to Maps, open " +
             "Settings › Apps › Maps › Open by default and clear the defaults.", 13f), lp(top = 16))
 
+        header("Reviews")
+        col.addView(label("Your Google review link goes in every \"Ask for a review\" text. {name} and {link} are filled in automatically.", 14f))
+        val reviewLink = field("Google review link", InputType.TYPE_TEXT_VARIATION_URI, settings.reviewLink)
+        col.addView(button("Paste review link", filled = false) {
+            val clip = getSystemService(ClipboardManager::class.java).primaryClip
+            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+            if (text.startsWith("http")) reviewLink.setText(text) else toast("Copy your Google review link first")
+        }, lp(top = 4))
+        val reviewMsg = field("Message", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE, settings.reviewMessage)
+            .apply { gravity = Gravity.TOP or Gravity.START }
+
         col.addView(label("Sippel Plumbing ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · checks for updates automatically.", 13f)
             .apply { alpha = 0.7f }, lp(top = 20))
 
         leaving = {
+            settings.reviewLink = reviewLink.text.toString()
+            settings.reviewMessage = reviewMsg.text.toString().trim().ifEmpty { Settings.DEFAULT_REVIEW_MSG }
             settings.payableTo = payable.text.toString().trim().ifEmpty { settings.payableTo }
             settings.payableAddress = address.text.toString().trim().ifEmpty { settings.payableAddress }
             settings.sheetUrl = url.text.toString()

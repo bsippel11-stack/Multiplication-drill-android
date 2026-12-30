@@ -1,6 +1,6 @@
 {
-  "versionCode": 49,
-  "versionName": "2.47",
+  "versionCode": 50,
+  "versionName": "2.48",
   "apk": "invoicing/releases/Invoicing.apk",
-  "notes": "Your hourly rate (Summary) now counts only trips tied to an invoice or quote, start to finish. Errands (parts runs, etc.) no longer dilute your $/hr. Miles still count every trip."
+  "notes": "New: ⭐ Ask past customers for reviews. One tap texts a past customer a thank-you + your Google review link (set it once in Settings → Reviews). Find it on the home screen and on each customer's page. Reviews are the #1 free way to get found on Google."
 }

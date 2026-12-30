@@ -282,6 +282,14 @@ class Settings(context: Context) {
     var claudeModel: String
         get() = p.getString("claudeModel", null) ?: PartFinder.HAIKU
         set(v) = p.edit().putString("claudeModel", v).apply()
+    /** Your Google review link (Google Business Profile → "Get more reviews"), added to every Ask-for-reviews text. */
+    var reviewLink: String
+        get() = p.getString("reviewLink", "") ?: ""
+        set(v) = p.edit().putString("reviewLink", v.trim()).apply()
+    /** The text sent to a past customer. {name} = their first name, {link} = your review link. */
+    var reviewMessage: String
+        get() = p.getString("reviewMessage", null) ?: DEFAULT_REVIEW_MSG
+        set(v) = p.edit().putString("reviewMessage", v).apply()
     /** The Google Calendar visits go in. */
     var calendarName: String
         get() = p.getString("calendarName", null)?.takeIf { it.isNotBlank() } ?: "Brachaett"
@@ -328,6 +336,8 @@ class Settings(context: Context) {
 
     companion object {
         const val SERVICE_CALL = "Service call"
+        const val DEFAULT_REVIEW_MSG = "Hi {name}, thanks again for letting Sippel Plumbing help out! " +
+            "If we did right by you, a quick Google review would mean a lot to a small local business: {link}"
         val STANDARD_ITEMS = listOf("Service call", "Water heater", "Sump pump", "Garbage disposal", "Toilet install",
             "Toilet repair", "Sink repair", "Sink install")
 
