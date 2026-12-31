@@ -56,6 +56,7 @@ class MainActivity : Activity() {
 
     // Home views
     private var statusText: TextView? = null
+    private var updatedText: TextView? = null
     private var messageText: TextView? = null
     private var volumeText: TextView? = null
     private var muteButton: Button? = null
@@ -82,7 +83,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        main.post(poll)
+        // Pull the receiver's current settings right away — on first open and every time the app
+        // comes back from the background — then keep them live while it's on screen.
+        readStatus()
+        main.postDelayed(poll, POLL_MS)
     }
 
     override fun onPause() {
@@ -135,7 +139,16 @@ class MainActivity : Activity() {
         val page = page()
 
         page.addView(title(caps.name))
-        statusText = small("Checking the receiver…").also { page.addView(it) }
+        statusText = small("Checking the receiver…").also {
+            it.setOnClickListener { readStatus() }   // tap the status line to re-read now
+            page.addView(it)
+        }
+        updatedText = TextView(this).apply {
+            alpha = 0.55f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setOnClickListener { readStatus() }
+        }
+        page.addView(updatedText)
 
         for (mode in Mode.values()) {
             val button = modeButton(mode)
@@ -291,6 +304,7 @@ class MainActivity : Activity() {
         }
         muteButton?.text = if (s.mute) "Unmute" else "Mute"
         powerButton?.text = if (s.power) "Turn off" else "Turn on"
+        updatedText?.text = "Updated ${now()} · tap to refresh"
         if (switching == null) highlight(activeFor(s))
     }
 
@@ -308,20 +322,33 @@ class MainActivity : Activity() {
     private val poll = object : Runnable {
         override fun run() {
             if (!resumed) return
-            val c = controller
-            if (c != null && screen == Screen.HOME && polling.compareAndSet(false, true)) {
-                io.execute {
-                    val s = runCatching { c.status() }.getOrNull()
-                    polling.set(false)
-                    main.post {
-                        if (s != null) showStatus(s)
-                        else statusText?.text = "Can't reach the receiver. Is it plugged in and on the Wi-Fi?"
-                    }
-                }
-            }
+            readStatus(showChecking = false)
             main.postDelayed(this, POLL_MS)
         }
     }
+
+    /**
+     * Reads the receiver's live settings once (power, input, sound mode, volume, mute) and shows them.
+     * Used on open, on every return from the background, and by the repeating poll. Skips if a read is
+     * already in flight — that one will refresh the screen in a moment.
+     */
+    private fun readStatus(showChecking: Boolean = true) {
+        val c = controller ?: return
+        if (screen != Screen.HOME) return
+        if (showChecking && c.last == null) statusText?.text = "Reading the receiver…"
+        if (!polling.compareAndSet(false, true)) return
+        io.execute {
+            val s = runCatching { c.status() }.getOrNull()
+            polling.set(false)
+            main.post {
+                if (!resumed || screen != Screen.HOME) return@post
+                if (s != null) showStatus(s)
+                else statusText?.text = "Can't reach the receiver. Is it plugged in and on the Wi-Fi?"
+            }
+        }
+    }
+
+    private fun now(): String = java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US).format(java.util.Date())
 
     private fun message(text: String) {
         messageText?.text = text
@@ -609,7 +636,7 @@ class MainActivity : Activity() {
 
     private fun page(): LinearLayout {
         modeButtons.clear()
-        statusText = null; messageText = null; volumeText = null; muteButton = null; powerButton = null
+        statusText = null; updatedText = null; messageText = null; volumeText = null; muteButton = null; powerButton = null
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(32))
