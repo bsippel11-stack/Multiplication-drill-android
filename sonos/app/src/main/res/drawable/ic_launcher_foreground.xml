@@ -1,0 +1,13 @@
+<!-- A simple speaker cabinet: box, tweeter and woofer. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M40,30h28a4,4 0,0 1,4 4v40a4,4 0,0 1,-4 4h-28a4,4 0,0 1,-4 -4v-40a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#FF1F3B5C"
+        android:pathData="M54,36a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z" />
+    <path android:fillColor="#FF1F3B5C"
+        android:pathData="M54,51a11,11 0,1 1,0 22a11,11 0,1 1,0 -22z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M54,58a4,4 0,1 1,0 8a4,4 0,1 1,0 -8z" />
+</vector>

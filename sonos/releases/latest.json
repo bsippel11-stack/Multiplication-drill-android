@@ -1,0 +1,6 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0",
+  "apk": "sonos/releases/SonoFinder.apk",
+  "notes": "First version. Scan your Wi-Fi for Sonos speakers (shown by room name), beep one to find it, set its volume, and play sound from this phone on it — a file, or the phone's live audio."
+}
