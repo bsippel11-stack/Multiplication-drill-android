@@ -41,6 +41,39 @@ class SonosTest {
         assertEquals("192.168.1.9", Speaker("", "Sonos One", "192.168.1.9", "u").label())
     }
 
+    @Test fun topologyListsCoordinatorsAndHidesSatellites() {
+        // Family Room (standalone), and a stereo pair named "Living Room" whose right satellite
+        // is nested + Invisible — it must not show as its own speaker.
+        val blob = """
+            <ZoneGroupState><ZoneGroups>
+              <ZoneGroup Coordinator="RINCON_FAM" ID="RINCON_FAM:1">
+                <ZoneGroupMember UUID="RINCON_FAM" Location="http://10.0.0.10:1400/xml/device_description.xml" ZoneName="Family Room" Invisible="0"/>
+              </ZoneGroup>
+              <ZoneGroup Coordinator="RINCON_FL" ID="RINCON_FL:2">
+                <ZoneGroupMember UUID="RINCON_FL" Location="http://10.0.0.11:1400/xml/device_description.xml" ZoneName="Living Room"><Satellite UUID="RINCON_FR" Location="http://10.0.0.12:1400/xml/device_description.xml" ZoneName="Living Room (R)" Invisible="1"/></ZoneGroupMember>
+              </ZoneGroup>
+            </ZoneGroups></ZoneGroupState>
+        """.trimIndent()
+        val z = Sonos.parseTopology(blob)
+        assertEquals(listOf("Family Room", "Living Room"), z.map { it.label() })
+        assertEquals("10.0.0.10", z[0].ip)
+        assertTrue("satellite must not be listed", z.none { it.ip == "10.0.0.12" })
+    }
+
+    @Test fun topologyFoldsAGroupToItsCoordinator() {
+        // Family Room and Kitchen grouped together → one entry, the coordinator (Family Room).
+        val blob = """
+            <ZoneGroups><ZoneGroup Coordinator="RINCON_FAM" ID="RINCON_FAM:9">
+              <ZoneGroupMember UUID="RINCON_FAM" Location="http://10.0.0.10:1400/xml/device_description.xml" ZoneName="Family Room"/>
+              <ZoneGroupMember UUID="RINCON_KIT" Location="http://10.0.0.20:1400/xml/device_description.xml" ZoneName="Kitchen"/>
+            </ZoneGroup></ZoneGroups>
+        """.trimIndent()
+        val z = Sonos.parseTopology(blob)
+        assertEquals(1, z.size)
+        assertEquals("Family Room", z[0].label())
+        assertEquals("10.0.0.10", z[0].ip)
+    }
+
     @Test fun toneIsAValidWavWithData() {
         val wav = Tone.wav(1)
         assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))

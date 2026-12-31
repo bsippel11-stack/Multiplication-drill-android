@@ -217,7 +217,7 @@ class MainActivity : Activity() {
         thread {
             runCatching {
                 Sonos.setVolume(sp.ip, store.toneVolume)
-                Sonos.playUri(sp.ip, server.url("/tone.wav"))
+                Sonos.playUri(sp.ip, server.url("/tone.wav"), "audio/wav", "SonoFinder tone")
             }.onFailure { showErr("Beep the speaker", it) }
         }
         toast("Beeping ${sp.label()}…")
@@ -300,7 +300,7 @@ class MainActivity : Activity() {
         thread {
             runCatching {
                 Sonos.setVolume(sp.ip, store.playVolume)
-                Sonos.playUri(sp.ip, server.url("/file"))
+                Sonos.playUri(sp.ip, server.url("/file"), type, name)
             }.onFailure { showErr("Play the file", it) }
         }
         toast("Playing “$name” on ${sp.label()}…")
@@ -315,7 +315,7 @@ class MainActivity : Activity() {
             Thread.sleep(400)   // let capture + server settle before the speaker pulls the stream
             runCatching {
                 Sonos.setVolume(sp.ip, store.playVolume)
-                Sonos.playUri(sp.ip, server.url("/live.wav"))
+                Sonos.playUri(sp.ip, server.url("/live.wav"), "audio/wav", "SonoFinder (this phone)", broadcast = true)
             }.onFailure { showErr("Mirror phone audio", it) }
         }
         toast("Mirroring this phone to ${sp.label()}. Start your music/video.")

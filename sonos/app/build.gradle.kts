@@ -11,8 +11,8 @@ android {
         applicationId = "com.bsippel.sonos"
         minSdk = 29          // AudioPlaybackCapture (mirror phone audio) needs Android 10+.
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
     signingConfigs {
         // The repo's shared key, so new builds install over old ones and keep their data.

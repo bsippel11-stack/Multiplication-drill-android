@@ -1,6 +1,6 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0",
+  "versionCode": 2,
+  "versionName": "1.1",
   "apk": "sonos/releases/SonoFinder.apk",
-  "notes": "First version. Scan your Wi-Fi for Sonos speakers (shown by room name), beep one to find it, set its volume, and play sound from this phone on it — a file, or the phone's live audio."
+  "notes": "Playback fix. Reads your Sonos system layout so speakers show with the right room names, grouped rooms and stereo pairs appear once, and audio is sent to the group's main speaker (not a bonded satellite). Also attaches the metadata Sonos needs, which fixes the 'speaker refused' error when beeping or playing."
 }

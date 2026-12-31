@@ -48,6 +48,14 @@ object Sonos {
                 }
             }
         }
+        // Ask one speaker for the whole system's layout: that gives real room names, folds grouped
+        // rooms and bonded stereo pairs into one entry each, and tells us the coordinator to talk to.
+        val ips = locations.mapNotNull { runCatching { URL(it).host }.getOrNull() }.distinct()
+        for (ip in ips) {
+            val z = runCatching { zones(ip) }.getOrNull()
+            if (!z.isNullOrEmpty()) return z
+        }
+        // Fallback (older systems, or topology blocked): describe each device directly.
         val seen = linkedMapOf<String, Speaker>()
         for (loc in locations) {
             val sp = runCatching { describe(loc) }.getOrNull() ?: continue
@@ -55,6 +63,32 @@ object Sonos {
         }
         return seen.values.sortedBy { it.label().lowercase() }
     }
+
+    /** One entry per zone group — the coordinator we can actually play to. Satellites are left out. */
+    private fun zones(ip: String): List<Speaker> {
+        val resp = soap(ip, ZGT, "GetZoneGroupState", "")
+        var blob = unescape(resp)
+        if (!blob.contains("<ZoneGroupMember")) blob = unescape(blob)
+        return parseTopology(blob)
+    }
+
+    /** Turns a GetZoneGroupState body into one Speaker per group (its coordinator). Pure, for testing. */
+    fun parseTopology(blob: String): List<Speaker> {
+        val members = HashMap<String, Speaker>()
+        Regex("<ZoneGroupMember\\b([^>]*)>").findAll(blob).forEach { m ->
+            val a = m.groupValues[1]
+            val uuid = attr(a, "UUID") ?: return@forEach
+            val loc = attr(a, "Location") ?: return@forEach
+            val mip = runCatching { URL(loc).host }.getOrNull() ?: return@forEach
+            members[uuid] = Speaker(attr(a, "ZoneName") ?: "", "Sonos", mip, uuid)
+        }
+        val coordinators = Regex("<ZoneGroup\\b[^>]*\\bCoordinator=\"([^\"]+)\"")
+            .findAll(blob).map { it.groupValues[1] }.distinct().toList()
+        return coordinators.mapNotNull { members[it] }.sortedBy { it.label().lowercase() }
+    }
+
+    private fun attr(attrs: String, name: String) =
+        Regex("\\b$name=\"([^\"]*)\"").find(attrs)?.groupValues?.get(1)
 
     /** Reads a speaker's device description (room, model). Returns null if it isn't a Sonos. */
     private fun describe(location: String): Speaker? {
@@ -70,13 +104,30 @@ object Sonos {
 
     // ---- control ----
 
-    /** Points the speaker at an audio URL and starts it. Empty metadata works for plain http audio URLs. */
-    fun playUri(ip: String, uri: String, metadata: String = "") {
+    /**
+     * Points the speaker at an audio URL and starts it. Sonos wants DIDL metadata alongside the URL,
+     * and a never-ending stream must be flagged as radio (x-rincon-mp3radio://), or it refuses it (1023).
+     */
+    fun playUri(ip: String, uri: String, mime: String = "audio/wav", title: String = "SonoFinder", broadcast: Boolean = false) {
+        val actual = if (broadcast) "x-rincon-mp3radio://" + uri.removePrefix("http://") else uri
+        val cls = if (broadcast) "object.item.audioItem.audioBroadcast" else "object.item.audioItem.musicTrack"
+        val meta = didl(actual, mime, title, cls)
         soap(ip, AV, "SetAVTransportURI",
-            "<InstanceID>0</InstanceID><CurrentURI>${esc(uri)}</CurrentURI>" +
-                "<CurrentURIMetaData>${esc(metadata)}</CurrentURIMetaData>")
+            "<InstanceID>0</InstanceID><CurrentURI>${esc(actual)}</CurrentURI>" +
+                "<CurrentURIMetaData>${esc(meta)}</CurrentURIMetaData>")
         soap(ip, AV, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")
     }
+
+    private fun didl(uri: String, mime: String, title: String, cls: String): String =
+        "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " +
+            "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
+            "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" " +
+            "xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\">" +
+            "<item id=\"sonofinder\" parentID=\"-1\" restricted=\"true\">" +
+            "<dc:title>${esc(title)}</dc:title>" +
+            "<upnp:class>$cls</upnp:class>" +
+            "<res protocolInfo=\"http-get:*:$mime:*\">${esc(uri)}</res>" +
+            "</item></DIDL-Lite>"
 
     fun stop(ip: String) { soap(ip, AV, "Stop", "<InstanceID>0</InstanceID>") }
 
@@ -93,9 +144,13 @@ object Sonos {
 
     private const val AV = "AVTransport"
     private const val RC = "RenderingControl"
+    private const val ZGT = "ZoneGroupTopology"
 
-    private fun path(service: String) =
-        if (service == AV) "/MediaRenderer/AVTransport/Control" else "/MediaRenderer/RenderingControl/Control"
+    private fun path(service: String) = when (service) {
+        AV -> "/MediaRenderer/AVTransport/Control"
+        RC -> "/MediaRenderer/RenderingControl/Control"
+        else -> "/ZoneGroupTopology/Control"
+    }
 
     private fun urn(service: String) = "urn:schemas-upnp-org:service:$service:1"
 
